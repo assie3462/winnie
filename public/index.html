@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Winnie.</title>
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Winnie.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- 起動・終了時の画像 -->
+<div id="splash" class="splash"><img src="splash.jpg" alt="Winnie."></div>
+<div id="endSplash" class="splash hidden"><img src="splash.jpg" alt="Winnie."></div>
+<div id="ended" class="ended hidden">
+  <p class="ended-title">アプリを終了しました。</p>
+  <button id="reopenBtn" class="btn">もう一度開く</button>
+</div>
+
+<header class="topbar">
+  <span class="logo">Winnie.</span>
+  <button id="closeBtn" class="btn small danger">閉じる</button>
+</header>
+
+<main id="main">
+  <!-- ホーム -->
+  <section id="view-home" class="view">
+    <div class="card profile-card">
+      <div class="profile-row">
+        <img id="myIcon" class="avatar" alt="">
+        <div class="profile-text">
+          <div class="profile-label">あなたの表示名</div>
+          <div id="myLabel" class="profile-name">…</div>
+          <div id="myAnon" class="profile-anon"></div>
+        </div>
+      </div>
+      <div class="row wrap">
+        <input id="nameInput" class="input grow" type="text" maxlength="24" placeholder="表示名を変えられます">
+        <button id="nameSave" class="btn">変更する</button>
+        <button id="nameReset" class="btn ghost">最初の名前に戻す</button>
+      </div>
+      <div class="row wrap">
+        <label class="btn ghost file-label">アイコンの画像を選ぶ
+          <input id="iconInput" type="file" accept="image/*" hidden>
+        </label>
+        <button id="iconDelete" class="btn ghost">アイコンを消す</button>
+      </div>
+      <div class="qr-box">
+        <div class="profile-label">あなたの交換用コード</div>
+        <img id="myQr" class="qr" alt="交換用QRコード">
+        <div class="small-note">お相手に読み取ってもらってください。お互いに読み取り合うと交換が成立します。</div>
+      </div>
+      <div class="scan-box">
+        <div class="profile-label">お相手のコードを読み取る</div>
+        <div class="row wrap">
+          <input id="scanInput" class="input grow" type="text" placeholder="コードの文字を貼り付けても読み取れます">
+          <button id="scanBtn" class="btn">読み取る</button>
+          <button id="cameraBtn" class="btn ghost">カメラで読み取る</button>
+        </div>
+        <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
+        <div id="scanMsg" class="small-note"></div>
+      </div>
+      <div id="blockBox" class="block-box hidden">
+        <div class="profile-label">ブロック中の方</div>
+        <ul id="blockList" class="plain-list"></ul>
+      </div>
+    </div>
+
+    <div id="roomCards"></div>
+
+    <div class="card info-card">
+      <ul class="info-list">
+        <li>会員登録は不要です。</li>
+        <li>メール認証も不要です。</li>
+        <li>らんらんルームは、SNSでログイン認証を完了された方のみご利用いただけます。</li>
+      </ul>
+    </div>
+
+    <div id="installCard" class="card hidden">
+      <div class="card-title">ホーム画面に追加</div>
+      <p class="note">ホーム画面に追加すると、アプリのように開けます。</p>
+      <button id="installBtn" class="btn hidden">ホーム画面に追加する</button>
+      <p class="note">iPhoneの方は、ブラウザの共有ボタンから「ホーム画面に追加」を選んでください。Androidの方は、ブラウザのメニューから「アプリをインストール」を選んでください。</p>
+    </div>
+  </section>
+
+  <!-- りんりんルーム -->
+  <section id="view-rinrin" class="view hidden">
+    <h2>りんりんルーム</h2>
+    <p class="note">使い捨ての1対1ルームです。コードかQRコードでお相手を1人だけ招待できます。24時間で消えます。</p>
+    <div class="card">
+      <button id="rinrinCreate" class="btn">新しいルームを作る</button>
+      <div class="row wrap">
+        <input id="rinrinCode" class="input grow" type="text" placeholder="ルームのコードを入れてください">
+        <button id="rinrinJoin" class="btn">入室する</button>
+        <button id="rinrinCamera" class="btn ghost">QRを読み取る</button>
+      </div>
+      <video id="rinrinVideo" class="scan-video hidden" playsinline muted></video>
+      <div id="rinrinInvite" class="qr-box hidden">
+        <div class="profile-label">招待用コード</div>
+        <img id="rinrinQr" class="qr" alt="招待用QRコード">
+        <div id="rinrinCodeText" class="code-text"></div>
+      </div>
+      <div id="rinrinMine"></div>
+    </div>
+    <div id="rinrinChat"></div>
+  </section>
+
+  <!-- れんれんルーム -->
+  <section id="view-renren" class="view hidden">
+    <h2>れんれんルーム</h2>
+    <p class="note">QRコードの交換が成立した方だけを招待できるグループです。</p>
+    <div class="card">
+      <div class="row wrap">
+        <input id="renrenName" class="input grow" type="text" maxlength="40" placeholder="グループの名前">
+        <button id="renrenCreate" class="btn">グループを作る</button>
+      </div>
+      <div id="renrenList"></div>
+    </div>
+    <div id="renrenChat"></div>
+  </section>
+
+  <!-- るんるんルーム -->
+  <section id="view-runrun" class="view hidden">
+    <h2>るんるんルーム</h2>
+    <p class="note">知らない方とランダムに1対1でお話しします。このルームだけ、あなたの名前は固定のものになります。</p>
+    <div class="card">
+      <div class="row wrap">
+        <span>あなたの固定の名前：<b id="runrunFixed">…</b></span>
+      </div>
+      <div class="row wrap">
+        <button id="runrunStart" class="btn">お相手を探す</button>
+        <button id="runrunNext" class="btn ghost hidden">次の方へ</button>
+        <button id="runrunEnd" class="btn ghost hidden">やめる</button>
+      </div>
+      <div id="runrunStatus" class="small-note"></div>
+    </div>
+    <div id="runrunChat"></div>
+  </section>
+
+  <!-- らんらんルーム -->
+  <section id="view-ranran" class="view hidden">
+    <h2>らんらんルーム</h2>
+    <p class="note">SNSでログイン認証を完了された方だけが入れるルームです。書き込みは7日で消えます。</p>
+    <div id="ranranLogin" class="card">
+      <div class="profile-label">ログイン方法を選んでください</div>
+      <div id="ranranProviders" class="row wrap"></div>
+      <div class="row wrap">
+        <input id="ranranId" class="input grow" type="text" placeholder="選んだSNSのIDを入れてください">
+        <button id="ranranLoginBtn" class="btn">ログインする</button>
+      </div>
+      <p class="note">入力したIDそのものは保存されません。判別できない形に変えて保存します。</p>
+    </div>
+    <div id="ranranMain" class="hidden">
+      <div class="card row wrap">
+        <span id="ranranStatus"></span>
+        <button id="ranranLogout" class="btn ghost">ログアウトする</button>
+      </div>
+      <div id="ranranChat"></div>
+    </div>
+  </section>
+
+  <!-- ろんろんルーム -->
+  <section id="view-ronron" class="view hidden">
+    <h2>ろんろんルーム</h2>
+    <p class="note">QRコードの交換が成立した方とだけ、1対1でお話しできます。交換はホームのコードから行ってください。</p>
+    <div class="card">
+      <div class="profile-label">交換が成立した方</div>
+      <div id="pairList"></div>
+    </div>
+    <div id="ronronChat"></div>
+  </section>
+
+  <!-- 名無しさんルーム -->
+  <section id="view-board" class="view hidden">
+    <h2>名無しさんルーム</h2>
+    <p class="note">匿名の掲示板です。書き込みは7日で消えます。</p>
+    <div class="card">
+      <div class="row wrap">
+        <select id="boardCategory" class="input"></select>
+        <input id="boardTitle" class="input grow" type="text" maxlength="100" placeholder="タイトルを書いてください">
+        <button id="boardPost" class="btn">投稿する</button>
+      </div>
+      <div class="row wrap">
+        <select id="boardFilter" class="input"><option value="">すべての種類</option></select>
+        <input id="boardSearch" class="input grow" type="text" placeholder="言葉で探す">
+        <button id="boardSearchBtn" class="btn ghost">探す</button>
+      </div>
+    </div>
+    <div id="threadList"></div>
+    <div id="threadView"></div>
+  </section>
+</main>
+
+<nav id="tabbar">
+  <button data-view="home" class="tab active">ホーム</button>
+  <button data-view="rinrin" class="tab">りんりん</button>
+  <button data-view="renren" class="tab">れんれん</button>
+  <button data-view="runrun" class="tab">るんるん</button>
+  <button data-view="ranran" class="tab">らんらん</button>
+  <button data-view="ronron" class="tab">ろんろん</button>
+  <button data-view="board" class="tab">名無しさん</button>
+</nav>
+
+<div id="warnModal" class="modal hidden">
+  <div class="modal-box">
+    <p id="warnText"></p>
+    <div class="row wrap">
+      <button id="warnSend" class="btn">このまま送る</button>
+      <button id="warnCancel" class="btn ghost">やめて直す</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

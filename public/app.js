@@ -1,0 +1,645 @@
+'use strict';
+/* Winnie. 画面の動作 */
+const $ = (s) => document.querySelector(s);
+
+/* 端末ID（この端末だけが知る値） */
+let deviceId = localStorage.getItem('winnie_device');
+if (!deviceId) {
+  deviceId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
+  localStorage.setItem('winnie_device', deviceId);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json', 'x-device-id': deviceId },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'うまくいきませんでした。');
+  return data;
+}
+const post = (path, body) => api(path, { method: 'POST', body: body || {} });
+
+let myProfile = null;
+const chats = {}; // key -> {type,id,el,poll}
+let activeView = 'home';
+
+/* ---------- 起動時の画像（5秒） ---------- */
+window.addEventListener('load', () => {
+  setTimeout(() => { $('#splash').classList.add('hidden'); }, 5000);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+});
+
+/* ---------- 終了ボタン ---------- */
+$('#closeBtn').addEventListener('click', () => {
+  $('#endSplash').classList.remove('hidden');
+  setTimeout(() => {
+    $('#endSplash').classList.add('hidden');
+    $('#ended').classList.remove('hidden');
+  }, 5000);
+});
+$('#reopenBtn').addEventListener('click', () => {
+  $('#ended').classList.add('hidden');
+  $('#splash').classList.remove('hidden');
+  setTimeout(() => { $('#splash').classList.add('hidden'); }, 5000);
+});
+
+/* ---------- タブ切り替え ---------- */
+const VIEWS = ['home', 'rinrin', 'renren', 'runrun', 'ranran', 'ronron', 'board'];
+document.querySelectorAll('#tabbar .tab').forEach((btn) => {
+  btn.addEventListener('click', () => showView(btn.dataset.view));
+});
+function showView(v) {
+  activeView = v;
+  VIEWS.forEach((x) => { $('#view-' + x).classList.toggle('hidden', x !== v); });
+  document.querySelectorAll('#tabbar .tab').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+  if (v === 'rinrin') loadRinrinMine();
+  if (v === 'renren') loadGroups();
+  if (v === 'ronron') loadPairs();
+  if (v === 'board') loadThreads();
+  if (v === 'ranran') loadRanran();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- プロフィール ---------- */
+const DEFAULT_ICON = 'icons/icon-192.png';
+async function loadProfile() {
+  myProfile = await post('/api/profile');
+  renderProfile();
+}
+function renderProfile() {
+  $('#myLabel').textContent = myProfile.label;
+  $('#myAnon').textContent = 'あなたの番号：' + myProfile.anonId;
+  $('#myIcon').src = myProfile.iconUrl ? myProfile.iconUrl + '&t=' + Date.now() : DEFAULT_ICON;
+  $('#nameInput').value = myProfile.displayName || '';
+  $('#myQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE:' + myProfile.publicId);
+}
+$('#nameSave').addEventListener('click', async () => {
+  try {
+    myProfile = await post('/api/profile/name', { name: $('#nameInput').value || null });
+    renderProfile();
+    alert('表示名を変更しました。');
+  } catch (e) { alert(e.message); }
+});
+$('#nameReset').addEventListener('click', async () => {
+  try {
+    myProfile = await post('/api/profile/name', { name: null });
+    renderProfile();
+  } catch (e) { alert(e.message); }
+});
+$('#iconInput').addEventListener('change', (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      myProfile = await post('/api/profile/icon', { dataUrl: reader.result });
+      renderProfile();
+    } catch (e) { alert(e.message); }
+  };
+  reader.readAsDataURL(f);
+});
+$('#iconDelete').addEventListener('click', async () => {
+  try {
+    myProfile = await api('/api/profile/icon', { method: 'DELETE' });
+    renderProfile();
+  } catch (e) { alert(e.message); }
+});
+
+/* ---------- QR読み取り（カメラ／貼り付け） ---------- */
+async function scanWithCamera(videoEl, onText) {
+  if (!('BarcodeDetector' in window)) {
+    alert('このブラウザではカメラ読み取りが使えません。コードの文字を貼り付けてください。');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  } catch {
+    alert('カメラを使えませんでした。コードの文字を貼り付けてください。');
+    return;
+  }
+  videoEl.srcObject = stream;
+  videoEl.classList.remove('hidden');
+  await videoEl.play();
+  const detector = new BarcodeDetector({ formats: ['qr_code'] });
+  const stop = () => { stream.getTracks().forEach((t) => t.stop()); videoEl.classList.add('hidden'); };
+  const tick = async () => {
+    if (!stream.active) return;
+    try {
+      const codes = await detector.detect(videoEl);
+      if (codes && codes.length) { stop(); onText(codes[0].rawValue); return; }
+    } catch {}
+    requestAnimationFrame(tick);
+  };
+  tick();
+  setTimeout(stop, 30000);
+}
+$('#cameraBtn').addEventListener('click', () => {
+  scanWithCamera($('#scanVideo'), (text) => { $('#scanInput').value = text; doScan(); });
+});
+$('#scanBtn').addEventListener('click', doScan);
+async function doScan() {
+  const v = $('#scanInput').value.trim();
+  if (!v) return;
+  if (v.startsWith('WINNIE-ROOM:')) { // ルーム招待だった場合
+    showView('rinrin');
+    $('#rinrinCode').value = v.slice('WINNIE-ROOM:'.length);
+    joinRinrin();
+    return;
+  }
+  try {
+    const r = await post('/api/qr/scan', { payload: v });
+    $('#scanMsg').textContent = r.established
+      ? `${r.partner.label} さんと交換が成立しました。ろんろんルームでお話しできます。`
+      : `${r.partner.label} さんのコードを読み取りました。お相手にもあなたのコードを読み取ってもらうと交換が成立します。`;
+    loadBlocks();
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+}
+
+/* ---------- ブロック一覧 ---------- */
+async function loadBlocks() {
+  try {
+    const r = await api('/api/blocks');
+    const box = $('#blockBox');
+    if (!r.blocks.length) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    const ul = $('#blockList');
+    ul.innerHTML = '';
+    r.blocks.forEach((b) => {
+      const li = document.createElement('li');
+      li.textContent = b.label + ' ';
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost small';
+      btn.textContent = 'ブロックをやめる';
+      btn.addEventListener('click', async () => { await post('/api/unblock', { publicId: b.publicId }); loadBlocks(); loadPairs(); });
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  } catch {}
+}
+
+/* ---------- ホームのルームカード ---------- */
+const ROOM_CARDS = [
+  ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームです。コードかQRコードで招待できます。'],
+  ['renren', 'れんれんルーム', 'QRコードの交換が成立した方だけのグループです。'],
+  ['runrun', 'るんるんルーム', '知らない方とランダムに1対1でお話しします。名前は固定です。'],
+  ['ranran', 'らんらんルーム', 'SNSでログイン認証を完了された方だけが入れます。'],
+  ['ronron', 'ろんろんルーム', 'QRコードの交換が成立した方とだけ1対1でお話しできます。'],
+  ['board', '名無しさんルーム', '匿名の掲示板です。'],
+];
+function renderRoomCards() {
+  const wrap = $('#roomCards');
+  wrap.innerHTML = '';
+  ROOM_CARDS.forEach(([view, name, desc]) => {
+    const d = document.createElement('div');
+    d.className = 'card room-card';
+    d.innerHTML = `<div class="room-name">${name}</div><div class="room-desc">${desc}</div>`;
+    d.addEventListener('click', () => showView(view));
+    wrap.appendChild(d);
+  });
+}
+
+/* ---------- ホーム画面に追加 ---------- */
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  $('#installBtn').classList.remove('hidden');
+});
+function isStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+}
+if (!isStandalone()) $('#installCard').classList.remove('hidden');
+window.addEventListener('appinstalled', () => { $('#installCard').classList.add('hidden'); });
+$('#installBtn').addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+});
+
+/* ---------- 個人情報らしき文字の警告 ---------- */
+function looksPersonal(text) {
+  if (/(\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4})/.test(text) && /\d{9,}/.test(text.replace(/[- ]/g, ''))) return '電話番号のような文字';
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text)) return 'メールアドレスのような文字';
+  if (/(https?:\/\/|www\.)/.test(text)) return 'URLのような文字';
+  return null;
+}
+let pendingSend = null;
+function confirmSend(text, doSend) {
+  const kind = looksPersonal(text);
+  if (!kind) { doSend(); return; }
+  $('#warnText').textContent = `文章の中に${kind}が含まれているようです。このまま送ってもよろしいですか？`;
+  pendingSend = doSend;
+  $('#warnModal').classList.remove('hidden');
+}
+$('#warnSend').addEventListener('click', () => {
+  $('#warnModal').classList.add('hidden');
+  if (pendingSend) pendingSend();
+  pendingSend = null;
+});
+$('#warnCancel').addEventListener('click', () => {
+  $('#warnModal').classList.add('hidden');
+  pendingSend = null;
+});
+
+/* ---------- チャット共通 ---------- */
+function createChat(container, type, id, title) {
+  const key = type + ':' + id;
+  container.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'chat';
+  box.innerHTML = `
+    <div class="chat-title"></div>
+    <div class="messages"></div>
+    <form class="chat-form">
+      <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
+      <button class="btn" type="submit">送る</button>
+    </form>`;
+  box.querySelector('.chat-title').textContent = title;
+  container.appendChild(box);
+  const input = box.querySelector('input');
+  const messagesEl = box.querySelector('.messages');
+
+  async function refresh() {
+    try {
+      const r = await api(`/api/messages?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
+      messagesEl.innerHTML = '';
+      r.messages.forEach((m) => messagesEl.appendChild(renderMessage(m, refresh)));
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    } catch (e) {
+      messagesEl.innerHTML = `<div class="small-note">${e.message}</div>`;
+      stopChat(key);
+    }
+  }
+  box.querySelector('form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    confirmSend(text, async () => {
+      try {
+        await post('/api/messages', { type, id, body: text });
+        input.value = '';
+        refresh();
+      } catch (e) { alert(e.message); }
+    });
+  });
+  const poll = setInterval(refresh, 2000);
+  chats[key] = { poll };
+  refresh();
+  return key;
+}
+function stopChat(key) {
+  if (chats[key]) { clearInterval(chats[key].poll); delete chats[key]; }
+}
+function stopAllChats() { Object.keys(chats).forEach(stopChat); }
+
+function renderMessage(m, refresh) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (m.mine ? ' mine' : '');
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = m.label + ' ・ ' + new Date(m.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  d.appendChild(meta);
+  const body = document.createElement('div');
+  body.className = 'body';
+  if (m.deleted) { body.textContent = 'この投稿は消されました。'; d.classList.add('faded'); }
+  else if (m.hidden) { body.textContent = '通報が集まったため、一時的に表示を止めています。'; d.classList.add('faded'); }
+  else body.textContent = m.body;
+  d.appendChild(body);
+  const tools = document.createElement('div');
+  tools.className = 'tools';
+  if (m.mine && !m.deleted) {
+    const del = document.createElement('button');
+    del.textContent = '消す';
+    del.addEventListener('click', async () => {
+      if (!confirm('この投稿を消しますか？')) return;
+      try { await post('/api/messages/delete', { messageId: m.id }); refresh(); } catch (e) { alert(e.message); }
+    });
+    tools.appendChild(del);
+  }
+  if (!m.mine && !m.deleted) {
+    const rep = document.createElement('button');
+    rep.textContent = '通報する';
+    rep.addEventListener('click', async () => {
+      if (!confirm('この投稿を通報しますか？')) return;
+      try { await post('/api/report', { messageId: m.id }); alert('通報しました。ありがとうございました。'); refresh(); } catch (e) { alert(e.message); }
+    });
+    tools.appendChild(rep);
+    const blk = document.createElement('button');
+    blk.textContent = 'ブロックする';
+    blk.addEventListener('click', async () => {
+      if (!confirm('この方をブロックしますか？')) return;
+      try { await post('/api/block', { publicId: m.senderPublic }); alert('ブロックしました。'); loadBlocks(); refresh(); } catch (e) { alert(e.message); }
+    });
+    tools.appendChild(blk);
+  }
+  if (tools.children.length) d.appendChild(tools);
+  return d;
+}
+
+/* ---------- りんりんルーム ---------- */
+let currentRinrin = null;
+$('#rinrinCreate').addEventListener('click', async () => {
+  try {
+    const r = await post('/api/rinrin/create');
+    $('#rinrinInvite').classList.remove('hidden');
+    $('#rinrinQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE-ROOM:' + r.code);
+    $('#rinrinCodeText').textContent = r.code;
+    openRinrin(r.roomId, r.code);
+    loadRinrinMine();
+  } catch (e) { alert(e.message); }
+});
+$('#rinrinJoin').addEventListener('click', joinRinrin);
+$('#rinrinCamera').addEventListener('click', () => {
+  scanWithCamera($('#rinrinVideo'), (text) => {
+    $('#rinrinCode').value = text.replace('WINNIE-ROOM:', '').trim();
+    joinRinrin();
+  });
+});
+async function joinRinrin() {
+  const code = $('#rinrinCode').value.trim();
+  if (!code) return;
+  try {
+    const r = await post('/api/rinrin/join', { code });
+    openRinrin(r.roomId, r.code);
+    loadRinrinMine();
+  } catch (e) { alert(e.message); }
+}
+function openRinrin(roomId, code) {
+  currentRinrin = roomId;
+  const key = createChat($('#rinrinChat'), 'room', String(roomId), `りんりんルーム（コード：${code}）`);
+  const chatEl = $('#rinrinChat .chat');
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'btn ghost small';
+  closeBtn.textContent = 'ルームを閉じる（作った方だけ）';
+  closeBtn.addEventListener('click', async () => {
+    if (!confirm('ルームを閉じると、会話はすべて消えます。よろしいですか？')) return;
+    try {
+      await post('/api/rinrin/close', { roomId });
+      stopChat(key);
+      $('#rinrinChat').innerHTML = '';
+      loadRinrinMine();
+    } catch (e) { alert(e.message); }
+  });
+  chatEl.appendChild(closeBtn);
+}
+async function loadRinrinMine() {
+  try {
+    const r = await api('/api/rinrin/mine');
+    const wrap = $('#rinrinMine');
+    wrap.innerHTML = '';
+    r.rooms.forEach((room) => {
+      const d = document.createElement('div');
+      d.className = 'room-item';
+      d.innerHTML = `<span class="t">コード：${room.code}</span> `;
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost small';
+      btn.textContent = '開く';
+      btn.addEventListener('click', () => openRinrin(room.roomId, room.code));
+      d.appendChild(btn);
+      wrap.appendChild(d);
+    });
+  } catch {}
+}
+
+/* ---------- れんれんルーム ---------- */
+$('#renrenCreate').addEventListener('click', async () => {
+  const name = $('#renrenName').value.trim();
+  if (!name) return;
+  try {
+    await post('/api/groups/create', { name });
+    $('#renrenName').value = '';
+    loadGroups();
+  } catch (e) { alert(e.message); }
+});
+async function loadGroups() {
+  try {
+    const [g, p] = await Promise.all([api('/api/groups/mine'), api('/api/pairs')]);
+    const wrap = $('#renrenList');
+    wrap.innerHTML = '';
+    if (!g.groups.length) wrap.innerHTML = '<div class="small-note">グループはまだありません。</div>';
+    g.groups.forEach((gr) => {
+      const d = document.createElement('div');
+      d.className = 'group-item';
+      const title = document.createElement('div');
+      title.innerHTML = `<span class="t"></span> <span class="small-note">${gr.memberCount}人</span>`;
+      title.querySelector('.t').textContent = gr.name;
+      d.appendChild(title);
+      const row = document.createElement('div');
+      row.className = 'row wrap';
+      const open = document.createElement('button');
+      open.className = 'btn ghost small';
+      open.textContent = '開く';
+      open.addEventListener('click', () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name));
+      row.appendChild(open);
+      if (p.pairs.length) {
+        const sel = document.createElement('select');
+        sel.className = 'input';
+        p.pairs.forEach((pr) => {
+          const o = document.createElement('option');
+          o.value = pr.publicId; o.textContent = pr.label;
+          sel.appendChild(o);
+        });
+        const inv = document.createElement('button');
+        inv.className = 'btn ghost small';
+        inv.textContent = '招待する';
+        inv.addEventListener('click', async () => {
+          try { await post('/api/groups/invite', { groupId: gr.groupId, publicId: sel.value }); alert('招待しました。'); loadGroups(); }
+          catch (e) { alert(e.message); }
+        });
+        row.appendChild(sel); row.appendChild(inv);
+      }
+      d.appendChild(row);
+      wrap.appendChild(d);
+    });
+  } catch {}
+}
+
+/* ---------- るんるんルーム ---------- */
+let runrunMatchId = null;
+let runrunPoll = null;
+$('#runrunStart').addEventListener('click', startRunrun);
+async function startRunrun() {
+  try {
+    const r = await post('/api/runrun/start');
+    $('#runrunFixed').textContent = r.fixedId;
+    if (r.status === 'matched') {
+      runrunMatchId = r.matchId;
+      $('#runrunStatus').textContent = 'お相手が見つかりました。';
+      $('#runrunNext').classList.remove('hidden');
+      $('#runrunEnd').classList.remove('hidden');
+      createChat($('#runrunChat'), 'match', String(r.matchId), 'るんるんルーム');
+      clearInterval(runrunPoll);
+    } else {
+      $('#runrunStatus').textContent = 'お相手を探しています…';
+      $('#runrunEnd').classList.remove('hidden');
+      clearInterval(runrunPoll);
+      runrunPoll = setInterval(async () => {
+        const rr = await post('/api/runrun/start').catch(() => null);
+        if (rr && rr.status === 'matched') {
+          clearInterval(runrunPoll);
+          runrunMatchId = rr.matchId;
+          $('#runrunStatus').textContent = 'お相手が見つかりました。';
+          $('#runrunNext').classList.remove('hidden');
+          createChat($('#runrunChat'), 'match', String(rr.matchId), 'るんるんルーム');
+        }
+      }, 2000);
+    }
+  } catch (e) { alert(e.message); }
+}
+async function stopRunrun() {
+  clearInterval(runrunPoll);
+  stopAllChats();
+  $('#runrunChat').innerHTML = '';
+  $('#runrunNext').classList.add('hidden');
+  $('#runrunEnd').classList.add('hidden');
+  $('#runrunStatus').textContent = '';
+  runrunMatchId = null;
+}
+$('#runrunEnd').addEventListener('click', async () => {
+  try { await post('/api/runrun/end'); } catch {}
+  stopRunrun();
+});
+$('#runrunNext').addEventListener('click', async () => {
+  try { await post('/api/runrun/next'); } catch {}
+  await stopRunrun();
+  startRunrun();
+});
+
+/* ---------- らんらんルーム ---------- */
+const PROVIDERS = ['Google', 'X', 'Apple', 'LINE', 'Instagram', 'Threads'];
+let ranranProvider = null;
+function renderProviders() {
+  const wrap = $('#ranranProviders');
+  wrap.innerHTML = '';
+  PROVIDERS.forEach((p) => {
+    const b = document.createElement('button');
+    b.className = 'btn' + (ranranProvider === p ? '' : ' ghost');
+    b.textContent = p + 'でログイン';
+    b.addEventListener('click', () => { ranranProvider = p; renderProviders(); });
+    wrap.appendChild(b);
+  });
+}
+$('#ranranLoginBtn').addEventListener('click', async () => {
+  if (!ranranProvider) { alert('ログイン方法を選んでください。'); return; }
+  const externalId = $('#ranranId').value.trim();
+  if (!externalId) { alert('IDを入れてください。'); return; }
+  try {
+    await post('/api/ranran/login', { provider: ranranProvider, externalId });
+    loadRanran();
+  } catch (e) { alert(e.message); }
+});
+$('#ranranLogout').addEventListener('click', async () => {
+  try { await post('/api/ranran/logout'); } catch {}
+  stopAllChats();
+  loadRanran();
+});
+async function loadRanran() {
+  renderProviders();
+  try {
+    const s = await api('/api/ranran/status');
+    $('#ranranLogin').classList.toggle('hidden', s.loggedIn);
+    $('#ranranMain').classList.toggle('hidden', !s.loggedIn);
+    if (s.loggedIn) {
+      $('#ranranStatus').textContent = `${s.provider}でログイン中です。`;
+      if (!chats['ranran:main']) createChat($('#ranranChat'), 'ranran', 'main', 'らんらんルーム');
+    }
+  } catch {}
+}
+
+/* ---------- ろんろんルーム ---------- */
+async function loadPairs() {
+  try {
+    const r = await api('/api/pairs');
+    const wrap = $('#pairList');
+    wrap.innerHTML = '';
+    if (!r.pairs.length) {
+      wrap.innerHTML = '<div class="small-note">まだ交換が成立した方はいません。ホームでお互いのコードを読み取り合ってください。</div>';
+      return;
+    }
+    r.pairs.forEach((p) => {
+      const d = document.createElement('div');
+      d.className = 'pair-item row wrap';
+      const name = document.createElement('span');
+      name.textContent = p.label;
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost small';
+      btn.textContent = 'お話しする';
+      btn.addEventListener('click', () => createChat($('#ronronChat'), 'pair', p.publicId, p.label + ' さん'));
+      d.appendChild(name); d.appendChild(btn);
+      wrap.appendChild(d);
+    });
+  } catch {}
+}
+
+/* ---------- 名無しさんルーム（掲示板） ---------- */
+async function loadBoardMeta() {
+  try {
+    const r = await api('/api/board/categories');
+    const sel = $('#boardCategory');
+    const fil = $('#boardFilter');
+    sel.innerHTML = '';
+    r.categories.forEach((c) => {
+      const o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o);
+      const o2 = document.createElement('option'); o2.value = c; o2.textContent = c; fil.appendChild(o2);
+    });
+  } catch {}
+}
+$('#boardPost').addEventListener('click', async () => {
+  const title = $('#boardTitle').value.trim();
+  if (!title) return;
+  const send = async () => {
+    try {
+      const r = await post('/api/board/threads', { category: $('#boardCategory').value, title });
+      $('#boardTitle').value = '';
+      loadThreads();
+      openThread(r.threadId, title);
+    } catch (e) { alert(e.message); }
+  };
+  confirmSend(title, send);
+});
+$('#boardSearchBtn').addEventListener('click', loadThreads);
+async function loadThreads() {
+  try {
+    const cat = $('#boardFilter').value;
+    const q = $('#boardSearch').value.trim();
+    const r = await api(`/api/board/threads?category=${encodeURIComponent(cat)}&q=${encodeURIComponent(q)}`);
+    const wrap = $('#threadList');
+    wrap.innerHTML = '';
+    if (!r.threads.length) { wrap.innerHTML = '<div class="small-note">書き込みはまだありません。</div>'; return; }
+    r.threads.forEach((t) => {
+      const d = document.createElement('div');
+      d.className = 'thread-item';
+      const head = document.createElement('div');
+      const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = t.category;
+      const title = document.createElement('span'); title.className = 't'; title.textContent = t.title;
+      head.appendChild(tag); head.appendChild(title);
+      const meta = document.createElement('div');
+      meta.className = 'small-note';
+      meta.textContent = `${t.label} ・ 返信 ${t.replyCount} 件`;
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost small';
+      btn.textContent = '開く';
+      btn.addEventListener('click', () => openThread(t.id, t.title));
+      d.appendChild(head); d.appendChild(meta); d.appendChild(btn);
+      wrap.appendChild(d);
+    });
+  } catch {}
+}
+function openThread(threadId, title) {
+  createChat($('#threadView'), 'thread', String(threadId), title);
+}
+
+/* ---------- 起動 ---------- */
+(async () => {
+  renderRoomCards();
+  await loadProfile().catch(() => {});
+  loadBlocks();
+  loadBoardMeta();
+  if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
+})();
