@@ -2,20 +2,27 @@
 /* Winnie. 画面の動作 */
 const $ = (s) => document.querySelector(s);
 
-/* 端末ID（この端末だけが知る値） */
+/* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン） */
 let deviceId = localStorage.getItem('winnie_device');
 if (!deviceId) {
   deviceId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
   localStorage.setItem('winnie_device', deviceId);
 }
+let deviceToken = localStorage.getItem('winnie_token') || '';
 
 async function api(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', 'x-device-id': deviceId };
+  if (deviceToken) headers['x-device-token'] = deviceToken;
   const res = await fetch(path, {
     method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json', 'x-device-id': deviceId },
+    headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
+  if (data && data.deviceToken) {
+    deviceToken = data.deviceToken;
+    localStorage.setItem('winnie_token', deviceToken);
+  }
   if (!res.ok) throw new Error(data.error || 'うまくいきませんでした。');
   return data;
 }
