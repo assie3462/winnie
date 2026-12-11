@@ -2,8 +2,9 @@
 /*
  * Winnie. サーバー
  * - Express + Node内蔵SQLite (node:sqlite)
- * - 認証は端末ごとに発行されるランダムな端末ID（ヘッダ x-device-id）で行います。
- *   端末IDは本人だけが知る秘密の値で、他の利用者には公開ID(public_id)だけが見えます。
+ * - 認証は「端末ID（ヘッダ x-device-id）＋サーバーが発行する秘密トークン（ヘッダ x-device-token）」で行います。
+ *   トークンはプロフィール作成時にサーバーが作り、ハッシュ化して保存します。本人確認はトークンの一致で行います。
+ *   他の利用者には公開ID(public_id)だけが見えます。
  */
 const express = require('express');
 const { DatabaseSync } = require('node:sqlite');
@@ -110,7 +111,19 @@ CREATE TABLE IF NOT EXISTS blocks (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (device_id, blocked_public)
 );
+CREATE TABLE IF NOT EXISTS send_log (
+  device_id TEXT NOT NULL,
+  sent_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_send_log ON send_log(device_id, sent_at);
 `);
+/* 旧バージョンで作られたプロフィールに、トークンの保存欄を追加する */
+{
+  const cols = db.prepare('PRAGMA table_info(profiles)').all().map((r) => r.name);
+  if (!cols.includes('token_hash')) {
+    db.exec('ALTER TABLE profiles ADD COLUMN token_hash TEXT');
+  }
+}
 
 const now = () => Date.now();
 const DAY = 24 * 60 * 60 * 1000;
@@ -176,18 +189,35 @@ function pairKey(pa, pb) {
   return [pa.public_id, pb.public_id].sort().join(':');
 }
 
-/* ---------- 送信回数の制限（1分間に10件まで） ---------- */
-const sendLog = new Map();
+/* ---------- 認証トークン ---------- */
+function issueToken(deviceId) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.prepare('UPDATE profiles SET token_hash = ? WHERE device_id = ?').run(sha256(token), deviceId);
+  return token;
+}
+function tokenMatches(token, storedHash) {
+  if (!token || !storedHash) return false;
+  const a = Buffer.from(sha256(token), 'hex');
+  const b = Buffer.from(storedHash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/* ---------- 送信回数の制限（1分間に10件まで／データベースに記録するので再起動しても残ります） ---------- */
 function rateOk(deviceId) {
   const t = now();
-  const arr = (sendLog.get(deviceId) || []).filter((x) => t - x < 60 * 1000);
-  if (arr.length >= 10) { sendLog.set(deviceId, arr); return false; }
-  arr.push(t); sendLog.set(deviceId, arr); return true;
+  db.prepare('DELETE FROM send_log WHERE device_id = ? AND sent_at < ?').run(deviceId, t - 60 * 1000);
+  const c = db.prepare('SELECT COUNT(*) AS c FROM send_log WHERE device_id = ? AND sent_at >= ?')
+    .get(deviceId, t - 60 * 1000).c;
+  if (c >= 10) return false;
+  db.prepare('INSERT INTO send_log (device_id, sent_at) VALUES (?,?)').run(deviceId, t);
+  return true;
 }
 
 /* ---------- 期限切れデータの掃除 ---------- */
 function cleanup() {
   const t = now();
+  // 送信回数の記録：1分より古いものは消す
+  db.prepare('DELETE FROM send_log WHERE sent_at < ?').run(t - 60 * 1000);
   // りんりんルーム：期限切れ or 閉じられた部屋のメッセージ削除
   const deadRooms = db.prepare('SELECT id FROM rooms WHERE expires_at < ? OR closed = 1').all(t);
   for (const r of deadRooms) {
@@ -209,6 +239,19 @@ cleanup();
 
 /* ---------- アプリ ---------- */
 const app = express();
+/* 安全のためのヘッダー（外部の部品は使わず、自分で付けます） */
+app.use((req, res, next) => {
+  const isAdmin = req.path.startsWith('/admin');
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': isAdmin
+      ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+      : "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  });
+  next();
+});
 app.use(express.json({ limit: '6mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -221,7 +264,30 @@ function requireDevice(req, res, next) {
   const d = deviceOf(req);
   if (!d) return res.status(400).json({ error: '端末の情報がありません。' });
   req.deviceId = d;
-  req.profile = ensureProfile(d);
+  const existing = getProfile(d);
+  let issued = null;
+  if (!existing) {
+    req.profile = ensureProfile(d);
+    issued = issueToken(d);
+    req.profile = getProfile(d);
+  } else if (!existing.token_hash) {
+    /* 旧バージョンのプロフィール：最初の1回だけ、端末IDの提示でトークンを発行します（引き継ぎ） */
+    issued = issueToken(d);
+    req.profile = getProfile(d);
+  } else {
+    if (!tokenMatches(req.header('x-device-token'), existing.token_hash)) {
+      return res.status(401).json({ error: '端末の確認ができませんでした。ページを読み直して、もう一度お試しください。' });
+    }
+    req.profile = existing;
+  }
+  if (issued) {
+    /* 発行したトークンは、この応答で1回だけ本人に返します */
+    const origJson = res.json.bind(res);
+    res.json = (obj) => {
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) obj = { ...obj, deviceToken: issued };
+      return origJson(obj);
+    };
+  }
   next();
 }
 app.use('/api', (req, res, next) => {
@@ -389,7 +455,8 @@ app.post('/api/report', (req, res) => {
   } catch { /* 二重通報は数えない */ }
   const cnt = db.prepare('SELECT COUNT(*) AS c FROM reports WHERE message_id = ?').get(id).c;
   if (cnt >= 3 && !row.hidden) {
-    db.prepare('UPDATE messages SET hidden = 1, body = NULL WHERE id = ?').run(id);
+    /* 本文は消さずに隠すだけにします（管理者があとで確認して、戻したり消したりできるように） */
+    db.prepare('UPDATE messages SET hidden = 1 WHERE id = ?').run(id);
   }
   res.json({ ok: true, count: cnt });
 });
@@ -610,6 +677,135 @@ app.post('/api/board/threads', (req, res) => {
   const info = db.prepare('INSERT INTO board_threads (category, title, creator, creator_label, created_at, expires_at) VALUES (?,?,?,?,?,?)')
     .run(category, title, req.deviceId, req.profile.display_name || req.profile.anon_id, t, t + 7 * DAY);
   res.json({ threadId: Number(info.lastInsertRowid) });
+});
+
+/* ---------- 管理者用：通報された投稿の確認（環境変数 ADMIN_PASSWORD を設定したときだけ使えます） ---------- */
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+function adminEnabled() { return ADMIN_PASSWORD.length > 0; }
+function adminCookieValue() {
+  return crypto.createHmac('sha256', ADMIN_PASSWORD).update('winnie-admin-v1').digest('hex');
+}
+function isAdmin(req) {
+  if (!adminEnabled()) return false;
+  const m = (req.header('cookie') || '').match(/(?:^|;\s*)winnie_admin=([0-9a-f]{64})/);
+  if (!m) return false;
+  const a = Buffer.from(m[1], 'hex');
+  const b = Buffer.from(adminCookieValue(), 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const ADMIN_STYLE = 'body{font-family:sans-serif;background:#111;color:#eee;padding:16px;max-width:760px;margin:0 auto}' +
+  'input,button{font-size:16px;padding:8px 12px;margin:4px 0}' +
+  '.item{border:1px solid #555;border-radius:8px;padding:10px;margin:10px 0}' +
+  '.meta{font-size:13px;color:#bbb}.body{white-space:pre-wrap;word-break:break-word;margin:6px 0}' +
+  '.tag{display:inline-block;border:1px solid #888;border-radius:999px;font-size:12px;padding:1px 8px;margin-right:6px}';
+function adminLoginHtml(error) {
+  return '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>Winnie. 管理者ログイン</title><style>' + ADMIN_STYLE + '</style></head><body>' +
+    '<h1>Winnie. 管理者ログイン</h1>' +
+    (error ? '<p>' + error + '</p>' : '') +
+    '<form method="POST" action="/admin/login">' +
+    '<p>パスワードを入れてください。</p>' +
+    '<input type="password" name="password" autocomplete="current-password">' +
+    '<button type="submit">ログインする</button></form></body></html>';
+}
+const ADMIN_PAGE_HTML = '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<title>Winnie. 通報の確認</title><style>' + ADMIN_STYLE + '</style></head><body>' +
+  '<h1>通報された投稿の確認</h1>' +
+  '<p>通報が集まった投稿と、自動で表示を止めた投稿の一覧です。「戻す」を押すと表示に戻ります（通報の記録も消えます）。「消す」を押すと投稿を削除します。</p>' +
+  '<form method="POST" action="/admin/logout"><button type="submit">ログアウトする</button></form>' +
+  '<div id="list">読み込んでいます…</div>' +
+  '<script>' +
+  'function el(tag, cls, text){ var e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e; }' +
+  'async function call(path, id){ var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messageId:id})}); if(!r.ok){ alert("うまくいきませんでした。"); return; } load(); }' +
+  'async function load(){' +
+  '  var r=await fetch("/admin/api/reports");' +
+  '  if(!r.ok){ document.getElementById("list").textContent="読み込めませんでした。"; return; }' +
+  '  var data=await r.json(); var box=document.getElementById("list"); box.innerHTML="";' +
+  '  if(!data.messages.length){ box.textContent="通報された投稿はありません。"; return; }' +
+  '  data.messages.forEach(function(m){' +
+  '    var d=el("div","item");' +
+  '    var meta=el("div","meta");' +
+  '    meta.appendChild(el("span","tag","通報 " + m.reportCount + " 人"));' +
+  '    if(m.hidden) meta.appendChild(el("span","tag","表示を止めています"));' +
+  '    if(m.deleted) meta.appendChild(el("span","tag","削除済み"));' +
+  '    meta.appendChild(document.createTextNode(m.senderLabel + " ・ " + m.channelType + " ・ " + new Date(m.createdAt).toLocaleString("ja-JP")));' +
+  '    d.appendChild(meta);' +
+  '    d.appendChild(el("div","body", m.body == null ? "（本文は残っていません）" : m.body));' +
+  '    var restore=document.createElement("button"); restore.textContent="戻す";' +
+  '    restore.addEventListener("click", function(){ if(confirm("この投稿を表示に戻しますか？")) call("/admin/api/restore", m.id); });' +
+  '    var del=document.createElement("button"); del.textContent="消す";' +
+  '    del.addEventListener("click", function(){ if(confirm("この投稿を消しますか？")) call("/admin/api/delete", m.id); });' +
+  '    d.appendChild(restore); d.appendChild(del);' +
+  '    box.appendChild(d);' +
+  '  });' +
+  '}' +
+  'load();' +
+  '</' + 'script></body></html>';
+app.get('/admin', (req, res) => {
+  if (!adminEnabled()) return res.status(404).end();
+  if (!isAdmin(req)) return res.type('html').send(adminLoginHtml(''));
+  return res.type('html').send(ADMIN_PAGE_HTML);
+});
+app.post('/admin/login', express.urlencoded({ extended: false }), (req, res) => {
+  if (!adminEnabled()) return res.status(404).end();
+  const pw = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+  const a = Buffer.from(sha256(pw), 'hex');
+  const b = Buffer.from(sha256(ADMIN_PASSWORD), 'hex');
+  if (!crypto.timingSafeEqual(a, b)) {
+    return res.status(401).type('html').send(adminLoginHtml('パスワードがちがいます。'));
+  }
+  res.set('Set-Cookie', `winnie_admin=${adminCookieValue()}; HttpOnly; Path=/admin; SameSite=Strict`);
+  res.redirect('/admin');
+});
+app.post('/admin/logout', (req, res) => {
+  if (!adminEnabled()) return res.status(404).end();
+  res.set('Set-Cookie', 'winnie_admin=; HttpOnly; Path=/admin; Max-Age=0');
+  res.redirect('/admin');
+});
+app.get('/admin/api/reports', (req, res) => {
+  if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えません。' });
+  if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要です。' });
+  const rows = db.prepare(`
+    SELECT m.*, COUNT(r.reporter) AS report_count
+    FROM messages m JOIN reports r ON r.message_id = m.id
+    GROUP BY m.id ORDER BY report_count DESC, m.id DESC LIMIT 200
+  `).all();
+  res.json({
+    messages: rows.map((m) => ({
+      id: m.id,
+      channelType: m.channel_type,
+      channelId: m.channel_id,
+      senderLabel: m.sender_label,
+      senderPublic: m.sender_public,
+      body: m.deleted ? null : m.body,
+      createdAt: m.created_at,
+      hidden: !!m.hidden,
+      deleted: !!m.deleted,
+      reportCount: m.report_count,
+    })),
+  });
+});
+app.post('/admin/api/restore', (req, res) => {
+  if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えません。' });
+  if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要です。' });
+  const id = Number((req.body || {}).messageId);
+  const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '投稿が見つかりません。' });
+  db.prepare('UPDATE messages SET hidden = 0 WHERE id = ?').run(id);
+  db.prepare('DELETE FROM reports WHERE message_id = ?').run(id);
+  res.json({ ok: true });
+});
+app.post('/admin/api/delete', (req, res) => {
+  if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えません。' });
+  if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要です。' });
+  const id = Number((req.body || {}).messageId);
+  const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: '投稿が見つかりません。' });
+  db.prepare('UPDATE messages SET deleted = 1, body = NULL WHERE id = ?').run(id);
+  db.prepare('DELETE FROM reports WHERE message_id = ?').run(id);
+  res.json({ ok: true });
 });
 
 app.listen(PORT, () => {
