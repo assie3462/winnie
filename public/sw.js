@@ -2,7 +2,7 @@
  * アプリの外枠（HTML/CSS/JS/画像）だけをキャッシュします。
  * チャットの内容（/api/）はキャッシュせず、常に通信して取得します。
  */
-const CACHE = 'winnie-shell-v1';
+const CACHE = 'winnie-shell-v2';
 const SHELL = [
   './',
   './index.html',
