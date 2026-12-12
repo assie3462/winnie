@@ -116,6 +116,11 @@ CREATE TABLE IF NOT EXISTS send_log (
   sent_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_send_log ON send_log(device_id, sent_at);
+CREATE TABLE IF NOT EXISTS admin_login_fails (
+  ip TEXT PRIMARY KEY,
+  fails INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0
+);
 `);
 /* 旧バージョンで作られたプロフィールに、トークンの保存欄を追加する */
 {
@@ -205,12 +210,23 @@ function tokenMatches(token, storedHash) {
 /* ---------- 送信回数の制限（1分間に10件まで／データベースに記録するので再起動しても残ります） ---------- */
 function rateOk(deviceId) {
   const t = now();
-  db.prepare('DELETE FROM send_log WHERE device_id = ? AND sent_at < ?').run(deviceId, t - 60 * 1000);
-  const c = db.prepare('SELECT COUNT(*) AS c FROM send_log WHERE device_id = ? AND sent_at >= ?')
-    .get(deviceId, t - 60 * 1000).c;
-  if (c >= 10) return false;
-  db.prepare('INSERT INTO send_log (device_id, sent_at) VALUES (?,?)').run(deviceId, t);
-  return true;
+  /* 消す・数える・記録する、を1つの処理（トランザクション）にして、同時に送られても数え違いが起きないようにします */
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('DELETE FROM send_log WHERE device_id = ? AND sent_at < ?').run(deviceId, t - 60 * 1000);
+    const c = db.prepare('SELECT COUNT(*) AS c FROM send_log WHERE device_id = ? AND sent_at >= ?')
+      .get(deviceId, t - 60 * 1000).c;
+    if (c >= 10) {
+      db.exec('COMMIT');
+      return false;
+    }
+    db.prepare('INSERT INTO send_log (device_id, sent_at) VALUES (?,?)').run(deviceId, t);
+    db.exec('COMMIT');
+    return true;
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw e;
+  }
 }
 
 /* ---------- 期限切れデータの掃除 ---------- */
@@ -240,16 +256,24 @@ cleanup();
 /* ---------- アプリ ---------- */
 const app = express();
 /* 安全のためのヘッダー（外部の部品は使わず、自分で付けます） */
+function isSecureReq(req) {
+  return req.secure || req.header('x-forwarded-proto') === 'https';
+}
 app.use((req, res, next) => {
   const isAdmin = req.path.startsWith('/admin');
-  res.set({
+  const headers = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
+    /* カメラ・マイク・位置情報は使わないので、ブラウザ側でも止めておきます */
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy': isAdmin
-      ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+      ? "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
       : "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-  });
+  };
+  /* HTTPSのときだけ、次回からもHTTPSでつなぐようブラウザに伝えます */
+  if (isSecureReq(req)) headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  res.set(headers);
   next();
 });
 app.use(express.json({ limit: '6mb' }));
@@ -271,9 +295,10 @@ function requireDevice(req, res, next) {
     issued = issueToken(d);
     req.profile = getProfile(d);
   } else if (!existing.token_hash) {
-    /* 旧バージョンのプロフィール：最初の1回だけ、端末IDの提示でトークンを発行します（引き継ぎ） */
-    issued = issueToken(d);
-    req.profile = getProfile(d);
+    /* 旧バージョンのプロフィール（合言葉が未登録）：
+       端末IDを言えるだけでは本人と認めないため、合言葉の発行はしません。
+       お手数ですが、新しく登録し直していただく形になります。 */
+    return res.status(401).json({ error: 'この端末の情報は古い形式のため、そのままでは使えません。お手数ですが、はじめから登録し直してください。' });
   } else {
     if (!tokenMatches(req.header('x-device-token'), existing.token_hash)) {
       return res.status(401).json({ error: '端末の確認ができませんでした。ページを読み直して、もう一度お試しください。' });
@@ -291,6 +316,8 @@ function requireDevice(req, res, next) {
   next();
 }
 app.use('/api', (req, res, next) => {
+  /* APIの応答（個人の情報が入ります）は、ブラウザや中継に保存されないようにします */
+  res.set('Cache-Control', 'no-store');
   // QR画像とアイコン画像は <img> で読み込むため端末ヘッダを送れない。
   // どちらも推測できないランダムなIDでのみ引けるので、ここだけ認証なしにする。
   if (req.path === '/qr.svg' || req.path.startsWith('/icon/')) return next();
@@ -300,6 +327,12 @@ app.use('/api', (req, res, next) => {
 /* プロフィール */
 app.post('/api/profile', (req, res) => {
   res.json(publicProfile(req.profile));
+});
+/* 合言葉（トークン）の作り直し：今の合言葉が合っているときだけ、新しい合言葉を発行します。
+   発行した時点で古い合言葉は使えなくなります。 */
+app.post('/api/profile/token/reissue', (req, res) => {
+  const token = issueToken(req.deviceId);
+  res.json({ ok: true, deviceToken: token });
 });
 app.post('/api/profile/name', (req, res) => {
   const name = (req.body && req.body.name != null) ? String(req.body.name).trim() : null;
@@ -693,7 +726,9 @@ function isAdmin(req) {
   const b = Buffer.from(adminCookieValue(), 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-const ADMIN_STYLE = 'body{font-family:sans-serif;background:#111;color:#eee;padding:16px;max-width:760px;margin:0 auto}' +
+/* 管理画面の見た目と動きは、画面の中に直接書かず、別のファイルとして読み込みます
+   （画面の安全設定＝CSPを厳しくするためです）。中身は /admin-style.css と /admin-app.js で渡します。 */
+const ADMIN_CSS = 'body{font-family:sans-serif;background:#111;color:#eee;padding:16px;max-width:760px;margin:0 auto}' +
   'input,button{font-size:16px;padding:8px 12px;margin:4px 0}' +
   '.item{border:1px solid #555;border-radius:8px;padding:10px;margin:10px 0}' +
   '.meta{font-size:13px;color:#bbb}.body{white-space:pre-wrap;word-break:break-word;margin:6px 0}' +
@@ -701,7 +736,7 @@ const ADMIN_STYLE = 'body{font-family:sans-serif;background:#111;color:#eee;padd
 function adminLoginHtml(error) {
   return '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>Winnie. 管理者ログイン</title><style>' + ADMIN_STYLE + '</style></head><body>' +
+    '<title>Winnie. 管理者ログイン</title><link rel="stylesheet" href="/admin-style.css"></head><body>' +
     '<h1>Winnie. 管理者ログイン</h1>' +
     (error ? '<p>' + error + '</p>' : '') +
     '<form method="POST" action="/admin/login">' +
@@ -711,12 +746,13 @@ function adminLoginHtml(error) {
 }
 const ADMIN_PAGE_HTML = '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">' +
   '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-  '<title>Winnie. 通報の確認</title><style>' + ADMIN_STYLE + '</style></head><body>' +
+  '<title>Winnie. 通報の確認</title><link rel="stylesheet" href="/admin-style.css"></head><body>' +
   '<h1>通報された投稿の確認</h1>' +
   '<p>通報が集まった投稿と、自動で表示を止めた投稿の一覧です。「戻す」を押すと表示に戻ります（通報の記録も消えます）。「消す」を押すと投稿を削除します。</p>' +
   '<form method="POST" action="/admin/logout"><button type="submit">ログアウトする</button></form>' +
   '<div id="list">読み込んでいます…</div>' +
-  '<script>' +
+  '<script src="/admin-app.js"></' + 'script></body></html>';
+const ADMIN_JS =
   'function el(tag, cls, text){ var e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e; }' +
   'async function call(path, id){ var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messageId:id})}); if(!r.ok){ alert("うまくいきませんでした。"); return; } load(); }' +
   'async function load(){' +
@@ -741,27 +777,63 @@ const ADMIN_PAGE_HTML = '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF
   '    box.appendChild(d);' +
   '  });' +
   '}' +
-  'load();' +
-  '</' + 'script></body></html>';
+  'load();';
+app.get('/admin-style.css', (req, res) => {
+  if (!adminEnabled()) return res.status(404).end();
+  res.type('css').send(ADMIN_CSS);
+});
+app.get('/admin-app.js', (req, res) => {
+  if (!adminEnabled()) return res.status(404).end();
+  res.type('js').send(ADMIN_JS);
+});
 app.get('/admin', (req, res) => {
   if (!adminEnabled()) return res.status(404).end();
   if (!isAdmin(req)) return res.type('html').send(adminLoginHtml(''));
   return res.type('html').send(ADMIN_PAGE_HTML);
 });
+/* 管理者ログインの試行制限：同じ接続元から5回まちがえると、15分間ログインできなくします。
+   記録はデータベースに残すので、サーバーを再起動しても制限はそのまま効きます。 */
+const ADMIN_MAX_FAILS = 5;
+const ADMIN_LOCK_MS = 15 * 60 * 1000;
+function adminLoginLocked(ip) {
+  const row = db.prepare('SELECT * FROM admin_login_fails WHERE ip = ?').get(ip);
+  return !!(row && row.locked_until > now());
+}
+function adminLoginFailed(ip) {
+  const row = db.prepare('SELECT * FROM admin_login_fails WHERE ip = ?').get(ip);
+  const fails = (row ? row.fails : 0) + 1;
+  const lockedUntil = fails >= ADMIN_MAX_FAILS ? now() + ADMIN_LOCK_MS : 0;
+  db.prepare('INSERT INTO admin_login_fails (ip, fails, locked_until) VALUES (?,?,?) ON CONFLICT(ip) DO UPDATE SET fails = excluded.fails, locked_until = excluded.locked_until')
+    .run(ip, fails >= ADMIN_MAX_FAILS ? 0 : fails, lockedUntil);
+}
+function adminLoginSucceeded(ip) {
+  db.prepare('DELETE FROM admin_login_fails WHERE ip = ?').run(ip);
+}
+function adminCookieAttrs(req, maxAge) {
+  let s = `; HttpOnly; Path=/admin; SameSite=Strict; Max-Age=${maxAge}`;
+  if (isSecureReq(req)) s += '; Secure';
+  return s;
+}
 app.post('/admin/login', express.urlencoded({ extended: false }), (req, res) => {
   if (!adminEnabled()) return res.status(404).end();
+  const ip = req.ip || '';
+  if (adminLoginLocked(ip)) {
+    return res.status(429).type('html').send(adminLoginHtml('ログインの失敗が続いたため、しばらくログインできません。15分ほど待ってからお試しください。'));
+  }
   const pw = req.body && typeof req.body.password === 'string' ? req.body.password : '';
   const a = Buffer.from(sha256(pw), 'hex');
   const b = Buffer.from(sha256(ADMIN_PASSWORD), 'hex');
   if (!crypto.timingSafeEqual(a, b)) {
+    adminLoginFailed(ip);
     return res.status(401).type('html').send(adminLoginHtml('パスワードがちがいます。'));
   }
-  res.set('Set-Cookie', `winnie_admin=${adminCookieValue()}; HttpOnly; Path=/admin; SameSite=Strict`);
+  adminLoginSucceeded(ip);
+  res.set('Set-Cookie', `winnie_admin=${adminCookieValue()}${adminCookieAttrs(req, 7 * 24 * 60 * 60)}`);
   res.redirect('/admin');
 });
 app.post('/admin/logout', (req, res) => {
   if (!adminEnabled()) return res.status(404).end();
-  res.set('Set-Cookie', 'winnie_admin=; HttpOnly; Path=/admin; Max-Age=0');
+  res.set('Set-Cookie', `winnie_admin=${adminCookieAttrs(req, 0)}`);
   res.redirect('/admin');
 });
 app.get('/admin/api/reports', (req, res) => {
