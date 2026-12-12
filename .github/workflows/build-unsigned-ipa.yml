@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -98,12 +98,4 @@ jobs:
           name: winnie-unsigned-ipa
           path: winnie-unsigned.ipa
           if-no-files-found: error
-
-      - name: Upload IPA to release v1.1.1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload v1.1.1 winnie-unsigned.ipa --clobber
-
-
-
 
