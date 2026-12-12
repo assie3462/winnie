@@ -28,6 +28,12 @@ async function api(path, opts = {}) {
 }
 const post = (path, body) => api(path, { method: 'POST', body: body || {} });
 
+/* 合言葉（トークン）の作り直し：サーバーに新しい合言葉を発行してもらいます。
+   受け取った新しい合言葉は、api() が自動でこの端末に覚え直します（古い合言葉は使えなくなります）。 */
+async function reissueToken() {
+  return post('/api/profile/token/reissue');
+}
+
 let myProfile = null;
 const chats = {}; // key -> {type,id,el,poll}
 let activeView = 'home';
