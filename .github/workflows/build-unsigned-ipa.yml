@@ -1,0 +1,100 @@
+name: build-unsigned-ipa
+
+on:
+  push:
+    branches: [ios-unsigned-ipa]
+    paths: [".github/workflows/build-unsigned-ipa.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download iOS scaffold from v1.1.1 release
+        run: |
+          curl -fL -o scaffold.zip https://github.com/assie3462/winnie/releases/download/v1.1.1/winnie-ios-scaffold.zip
+          mkdir -p scaffold
+          unzip -q scaffold.zip -d scaffold
+          ls scaffold scaffold/ios/App
+
+      - name: Install JS dependencies
+        working-directory: scaffold
+        run: npm ci --ignore-scripts || npm install --ignore-scripts
+
+      - name: Copy web assets
+        working-directory: scaffold
+        run: npx cap copy ios
+
+      - name: Ensure shared App scheme exists
+        run: |
+          SCHEME_DIR=scaffold/ios/App/App.xcodeproj/xcshareddata/xcschemes
+          mkdir -p "$SCHEME_DIR"
+          if [ ! -f "$SCHEME_DIR/App.xcscheme" ]; then
+            cat > "$SCHEME_DIR/App.xcscheme" <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <Scheme LastUpgradeVersion="1500" version="1.7">
+            <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+              <BuildActionEntries>
+                <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                  <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="504EC3031FED79650016851F" BuildableName="App.app" BlueprintName="App" ReferencedContainer="container:App.xcodeproj"/>
+                </BuildActionEntry>
+              </BuildActionEntries>
+            </BuildAction>
+            <TestAction buildConfiguration="Debug"/>
+            <LaunchAction buildConfiguration="Debug"/>
+            <ProfileAction buildConfiguration="Release"/>
+            <AnalyzeAction buildConfiguration="Debug"/>
+            <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
+          </Scheme>
+          XML
+            sed -i '' 's/^ *//' "$SCHEME_DIR/App.xcscheme"
+          fi
+          cat "$SCHEME_DIR/App.xcscheme"
+
+      - name: Pod install
+        working-directory: scaffold/ios/App
+        run: pod install
+
+      - name: Build unsigned app
+        working-directory: scaffold/ios/App
+        run: |
+          xcodebuild -list -workspace App.xcworkspace
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH=$(find "$GITHUB_WORKSPACE/DerivedData/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)
+          echo "APP_PATH=$APP_PATH"
+          test -n "$APP_PATH"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          rm -rf Payload winnie-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry winnie-unsigned.ipa Payload
+          ls -lh winnie-unsigned.ipa
+          unzip -l winnie-unsigned.ipa | head -30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winnie-unsigned-ipa
+          path: winnie-unsigned.ipa
+          if-no-files-found: error
