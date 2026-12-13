@@ -103,7 +103,6 @@ async function loadProfile() {
 }
 function renderProfile() {
   $('#myLabel').textContent = myProfile.label;
-  $('#myAnon').textContent = 'あなたの番号：' + myProfile.anonId;
   $('#myIcon').src = myProfile.iconUrl ? myProfile.iconUrl + '&t=' + Date.now() : DEFAULT_ICON;
   $('#nameInput').value = myProfile.displayName || '';
   $('#myQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE:' + myProfile.publicId);
