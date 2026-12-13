@@ -82,7 +82,7 @@ window.addEventListener('load', () => {
   const registerSw = () => {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
-        .then((registration) => registration.update())
+        .then((registration) => { window.__winnieSwRegistration = registration; registration.update(); })
         .catch(() => {});
     }
   };
@@ -989,6 +989,156 @@ function openThread(threadId, title) {
   createChat($('#threadView'), 'thread', String(threadId), title);
 }
 
+
+/* ---------- 受け取り側へのお知らせ・通知 ----------
+ * コードを見せていた側・招待された側・入室された側の画面が変わるよう、
+ * 数秒ごとに新しい出来事を取りに行き、上部バーで知らせます。
+ * ブラウザ通知は、許可されていて画面が見えていない時だけ出します。 */
+let lastEventId = null;
+const seenEventIds = new Set();
+let eventPolling = false;
+const lastNoticeAt = {}; // 同じ場所の新着通知を短時間に繰り返さない
+
+function noticeText(ev) {
+  const who = `${ev.actorLabel} さん`;
+  switch (ev.type) {
+    case 'exchange': return `${who}とつながりました。`;
+    case 'group_invite': return `${who}に「${ev.refName || 'グループ'}」へ招待されました。`;
+    case 'group_join': return `${who}が「${ev.refName || 'グループ'}」に入りました。`;
+    case 'rinrin_join': return `${who}がりんりんルームに入りました。`;
+    case 'message': return `${who}から新しいメッセージが届きました。`;
+    default: return '新しいお知らせがあります。';
+  }
+}
+function openFromNotice(ev) {
+  if (ev.type === 'exchange') {
+    showView('ronron');
+    createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん');
+  } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
+    showView('renren');
+    createChat($('#renrenChat'), 'group', String(ev.refId), ev.refName || 'グループ');
+  } else if (ev.type === 'rinrin_join') {
+    showView('rinrin');
+    openRinrin(Number(ev.refId), ev.refName || '');
+    loadRinrinMine();
+  } else if (ev.type === 'message') {
+    const [kind, id] = String(ev.refId || '').split(/:(.+)/);
+    if (kind === 'room') { showView('rinrin'); openRinrin(Number(id), ev.refName || ''); }
+    else if (kind === 'group') { showView('renren'); createChat($('#renrenChat'), 'group', id, ev.refName || 'グループ'); }
+    else if (kind === 'pair') { showView('ronron'); createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん'); }
+    else if (kind === 'match') { showView('runrun'); }
+  }
+}
+function browserNotify(ev, text) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!document.hidden) return; // 見えている時は上部バーで足ります
+  const opts = { body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=29' };
+  const reg = window.__winnieSwRegistration;
+  if (reg && reg.showNotification) {
+    reg.showNotification('Winnie.', opts).catch(() => {});
+  } else {
+    try {
+      const n = new Notification('Winnie.', opts);
+      n.onclick = () => { window.focus(); openFromNotice(ev); n.close(); };
+    } catch {}
+  }
+}
+function showNotice(ev) {
+  const text = noticeText(ev);
+  browserNotify(ev, text);
+  /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
+  if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
+  const wrap = $('#notices');
+  while (wrap.children.length >= 3) wrap.firstChild.remove();
+  const box = document.createElement('div');
+  box.className = 'notice';
+  const t = document.createElement('div');
+  t.className = 'notice-text';
+  t.textContent = text;
+  box.appendChild(t);
+  const row = document.createElement('div');
+  row.className = 'row wrap';
+  const addBtn = (label, fn, ghost) => {
+    const b = document.createElement('button');
+    b.className = 'btn small' + (ghost ? ' ghost' : '');
+    b.textContent = label;
+    b.addEventListener('click', () => { box.remove(); fn(); });
+    row.appendChild(b);
+  };
+  if (ev.type === 'exchange') {
+    addBtn('ろんろんルームへ', () => openFromNotice(ev));
+    addBtn('れんれんルームへ', () => showView('renren'), true);
+  } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
+    addBtn('グループを開く', () => openFromNotice(ev));
+  } else if (ev.type === 'rinrin_join' || ev.type === 'message') {
+    addBtn('開く', () => openFromNotice(ev));
+  }
+  addBtn('閉じる', () => {}, true);
+  box.appendChild(row);
+  wrap.appendChild(box);
+  /* 一覧が古いままにならないよう、開いている画面だけ更新する */
+  if (activeView === 'ronron') loadPairs();
+  if (activeView === 'renren') loadGroups();
+  if (activeView === 'rinrin') loadRinrinMine();
+}
+async function pollEvents() {
+  if (eventPolling || lastEventId == null) return;
+  eventPolling = true;
+  try {
+    const r = await api(`/api/events?since=${lastEventId}`);
+    (r.events || []).forEach((ev) => {
+      if (seenEventIds.has(ev.id)) return;
+      seenEventIds.add(ev.id);
+      /* 同じ場所の新着は30秒に1回まで（サーバー側でも1分に1回に抑えています） */
+      if (ev.type === 'message') {
+        const key = ev.refId || '';
+        if (Date.now() - (lastNoticeAt[key] || 0) < 30000) return;
+        lastNoticeAt[key] = Date.now();
+      }
+      showNotice(ev);
+    });
+    if (typeof r.latestEventId === 'number' && r.latestEventId > lastEventId) {
+      lastEventId = r.latestEventId;
+      store.set('winnie_last_event', String(lastEventId));
+    }
+  } catch {} finally { eventPolling = false; }
+}
+function startEventPolling(baseline) {
+  const stored = store.get('winnie_last_event');
+  if (stored != null && stored !== '') {
+    lastEventId = Number(stored) || 0;
+  } else if (typeof baseline === 'number') {
+    /* 初回は今までの出来事をまとめて出さず、ここから先だけ知らせる */
+    lastEventId = baseline;
+    store.set('winnie_last_event', String(lastEventId));
+  } else {
+    lastEventId = 0;
+  }
+  pollEvents();
+  setInterval(pollEvents, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollEvents(); });
+  window.addEventListener('focus', pollEvents);
+}
+/* 通知の許可ボタン（平易に・目立たせすぎない。断られても上部バーで知らせます） */
+function refreshNotifyBtn() {
+  const btn = $('#notifyBtn');
+  const note = $('#notifyNote');
+  if (!('Notification' in window)) { btn.classList.add('hidden'); note.textContent = ''; return; }
+  if (Notification.permission === 'granted') {
+    btn.classList.add('hidden'); note.textContent = '通知はオンです。';
+  } else if (Notification.permission === 'denied') {
+    btn.classList.add('hidden');
+    note.textContent = '通知はブラウザの設定で許可できます。画面を開いている間は、上のお知らせで分かります。';
+  } else {
+    btn.classList.remove('hidden'); note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
+  }
+}
+$('#notifyBtn').addEventListener('click', async () => {
+  try { await Notification.requestPermission(); } catch {}
+  refreshNotifyBtn();
+});
+refreshNotifyBtn();
+
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
@@ -997,8 +1147,10 @@ function openThread(threadId, title) {
     myProfile = r.profile;
     renderProfile();
     renderBlocks(r.blocks || []);
+    startEventPolling(r.latestEventId);
   } catch {
     await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
+    startEventPolling(null);
   }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
 })();

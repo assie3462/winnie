@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=29" fetchpriority="high">
 <link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=29" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab30">
+<link rel="stylesheet" href="style.css?v=20261213-tab31">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -29,6 +29,8 @@
   <span class="logo">Winnie.</span>
   <button id="closeBtn" class="btn small danger">閉じる</button>
 </header>
+
+<div id="notices" class="notices" aria-live="polite"></div>
 
 <main id="main">
   <!-- ホーム -->
@@ -89,6 +91,10 @@
           </div>
           <button id="choiceCancel" class="btn ghost small">キャンセル</button>
         </div>
+      </div>
+      <div class="row wrap">
+        <button id="notifyBtn" class="btn ghost small hidden">通知をオンにする</button>
+        <span id="notifyNote" class="small-note"></span>
       </div>
       <div id="blockBox" class="block-box hidden">
         <div class="profile-label">ブロック中の方</div>
@@ -252,6 +258,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab30"></script>
+<script src="app.js?v=20261213-tab31"></script>
 </body>
 </html>

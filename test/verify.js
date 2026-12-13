@@ -83,6 +83,9 @@ async function main() {
   check('りんりん コード不一致は入室できない', r.status === 404);
   r = await call(B, 'POST', '/api/rinrin/join', { code });
   check('Bがコードで入室', r.status === 200 && r.json.roomId === roomId);
+  r = await call(A, 'GET', '/api/events?since=0');
+  check('りんりん入室が作った側へお知らせされる',
+    r.status === 200 && r.json.events.some((e) => e.type === 'rinrin_join' && String(e.refId) === String(roomId)));
   r = await call(C, 'POST', '/api/profile', {});
   r = await call(C, 'POST', '/api/rinrin/join', { code });
   check('3人目は満員で403', r.status === 403);
@@ -106,6 +109,22 @@ async function main() {
   check('コード一致で即成立（片方向でOK）', r.status === 200 && r.json.established === true);
   r = await call(A, 'POST', '/api/messages', { type: 'pair', id: bPub, body: 'ろんろん、こんにちは' });
   check('コード一致後はペア送信OK', r.status === 200);
+  r = await call(B, 'GET', '/api/events?since=0');
+  check('コードを受け取った側へ交換成立がお知らせされる',
+    r.status === 200 && r.json.events.some((e) => e.type === 'exchange' && e.actorPublic === aPub));
+  const exchangeCount = r.json.events.filter((e) => e.type === 'exchange').length;
+  await call(A, 'POST', '/api/qr/scan', { payload: `WINNIE:${bPub}` });
+  r = await call(B, 'GET', '/api/events?since=0');
+  check('同じ交換のお知らせは重複しない',
+    r.json.events.filter((e) => e.type === 'exchange').length === exchangeCount);
+  r = await call(B, 'GET', '/api/events?since=0');
+  check('新着メッセージが相手側へお知らせされる',
+    r.json.events.some((e) => e.type === 'message' && e.refId === `pair:${aPub}`));
+  const msgEventCount = r.json.events.filter((e) => e.type === 'message' && e.refId === `pair:${aPub}`).length;
+  await call(A, 'POST', '/api/messages', { type: 'pair', id: bPub, body: '続けて送ります' });
+  r = await call(B, 'GET', '/api/events?since=0');
+  check('新着のお知らせは連続で増えない（1分に1回まで）',
+    r.json.events.filter((e) => e.type === 'message' && e.refId === `pair:${aPub}`).length === msgEventCount);
   r = await call(B, 'GET', '/api/pairs');
   check('相手側の一覧にも出る', r.status === 200 && r.json.pairs.some((p) => p.publicId === aPub));
   r = await call(B, 'GET', `/api/messages?type=pair&id=${aPub}`);
@@ -140,6 +159,9 @@ async function main() {
   check('グループ作成', r.status === 200 && !!gid);
   r = await call(A, 'POST', '/api/groups/invite', { groupId: gid, publicId: bPub });
   check('交換済み相手を招待OK', r.status === 200);
+  r = await call(B, 'GET', '/api/events?since=0');
+  check('グループ招待が招待された側へお知らせされる',
+    r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid)));
   const cPub = (await call(C, 'GET', '/api/qr/mine')).json.publicId;
   r = await call(A, 'POST', '/api/groups/invite', { groupId: gid, publicId: cPub });
   check('未交換の相手は招待403', r.status === 403);
@@ -152,6 +174,9 @@ async function main() {
   check('コード一致で入室OK（未交換でも）', r.status === 200 && r.json.groupId === gid);
   r = await call(C, 'POST', '/api/messages', { type: 'group', id: String(gid), body: 'れんれん、こんにちは' });
   check('コード入室後にチャット送信OK', r.status === 200);
+  r = await call(A, 'GET', '/api/events?since=0');
+  check('グループへのコード入室が既存メンバーへお知らせされる',
+    r.json.events.some((e) => e.type === 'group_join' && String(e.refId) === String(gid)));
 
   console.log('[るんるん・らんらん・掲示板]');
   const D = { deviceId: 'device-dddd-0004', token: null };
