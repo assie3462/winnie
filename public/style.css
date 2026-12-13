@@ -248,7 +248,7 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
   /* PC版と同じ中抜きピル：非選択は淡緑の枠線＋暗い地 */
   background: rgba(255, 255, 255, 0.02);
   border: 2px solid rgba(139, 232, 155, 0.55);
-  border-radius: 999px; padding: 8px 1px; font-size: clamp(10.5px, 2.85vw, 15px); letter-spacing: 0.01em;
+  border-radius: 999px; padding: 8px 1px; font-size: clamp(9.5px, 2.54vw, 13.5px); letter-spacing: 0.01em;
   font-weight: 700; cursor: pointer; min-height: 46px; user-select: none; -webkit-user-select: none; white-space: nowrap;
   display: flex; align-items: center; justify-content: center;
   transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
@@ -279,7 +279,7 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
 
 img { max-width: 100%; }
 
-@media (max-width: 340px) { #tabbar .tab { font-size: 9.5px; } }
+@media (max-width: 340px) { #tabbar .tab { font-size: 9px; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
