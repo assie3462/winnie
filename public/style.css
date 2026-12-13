@@ -76,6 +76,10 @@ h2 {
   transition: opacity 0.35s ease;
 }
 .splash.fade-out { opacity: 0; pointer-events: none; }
+.splash-hint { position: absolute; left: 0; right: 0; bottom: 28px; text-align: center;
+  color: rgba(247,243,232,.85); font-size: 14px; letter-spacing: .12em;
+  opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+.splash-hint.show { opacity: 1; }
 .splash picture { display: block; width: 100%; height: 100%; }
 .splash img { width: 100%; height: 100%; object-fit: contain; }
 .ended {
@@ -119,6 +123,18 @@ main {
 }
 .mascot-tagline { font-size: 16px; font-weight: 700; color: var(--ink); margin: 12px 4px 2px; }
 .mascot-sub { font-size: 14px; color: var(--muted); margin: 2px 4px 0; }
+/* 指定の紹介文：スマホ版は4行、PC版は改行なしで同じ文を出す。 */
+.mobile-only { display: none; }
+.pc-only { display: block; }
+@media (max-width: 699px) {
+  .mobile-only { display: block; }
+  .pc-only { display: none; }
+  /* 指定の改行位置だけにする（各行の途中では折り返さない） */
+  .intro-lines, .intro-lines p { white-space: nowrap; }
+  .mascot-card .intro-lines .mascot-tagline { font-size: clamp(14px, 4.6vw, 16px); }
+  .mascot-card .intro-lines .mascot-sub { font-size: clamp(12px, 4vw, 14px); letter-spacing: -0.01em; }
+  .about-text .intro-lines { font-size: clamp(13px, 4.35vw, 17px); letter-spacing: -0.01em; }
+}
 
 /* ルームカード（左にまるいアイコンチップ）
  * PC版とスマホ版で同じ構成：ホームは常に2列（2026-12-13 ユーザー指示） */
@@ -395,4 +411,46 @@ img, video { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* 受け取り側へのお知らせバー（枠の内側・上部に重ねて出す） */
+.notices {
+  position: fixed; top: calc(18px + env(safe-area-inset-top));
+  left: calc(18px + env(safe-area-inset-left)); right: calc(18px + env(safe-area-inset-right));
+  max-width: 724px; margin: 0 auto; z-index: 60;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.notice {
+  pointer-events: auto;
+  background: rgba(24, 44, 34, 0.97); border: 2px solid var(--mint-strong);
+  border-radius: 22px; padding: 12px 14px; box-shadow: var(--shadow-lg);
+}
+.notice-text { font-weight: 800; color: var(--green-deep); overflow-wrap: anywhere; }
+.notice .row { margin: 8px 0 0; }
+
+/* 閉じる時の画像：枠いっぱい・文字とキャラは切らない */
+#endSplash { cursor: pointer; }
+#endSplash img { width: 100%; height: 100%; object-fit: contain; }
+
+/* Winnie.について（紹介ページ）。枠の内側いっぱい、スマホは縦積み */
+.about-overlay {
+  position: fixed; inset: 12px; z-index: 80; overflow-y: auto;
+  background: rgba(24, 44, 34, 0.98); border-radius: 22px;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+}
+.about-inner { max-width: 680px; margin: 0 auto; padding: 18px 18px 40px; }
+.about-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.about-head h2 { margin: 4px 0; }
+.about-body { display: flex; gap: 18px; align-items: flex-start; margin-top: 14px; }
+.about-img {
+  width: 192px; height: 192px; max-width: 42vw; object-fit: cover; flex: none;
+  border-radius: 34px; border: 3px solid var(--line); box-shadow: var(--shadow);
+}
+.about-text { min-width: 0; overflow-wrap: anywhere; }
+.about-text p { margin: 0 0 12px; line-height: 1.8; }
+.about-text a { color: var(--green-deep); font-weight: 700; }
+@media (max-width: 560px) {
+  .about-body { flex-direction: column; align-items: center; }
+  .about-img { max-width: 62vw; height: auto; aspect-ratio: 1; }
+  .about-text { width: 100%; }
 }

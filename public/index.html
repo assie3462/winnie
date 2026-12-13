@@ -12,31 +12,35 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
-<link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=28" fetchpriority="high">
-<link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=28" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab28">
+<link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=29" fetchpriority="high">
+<link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=29" fetchpriority="high">
+<link rel="stylesheet" href="style.css?v=20261213-tab39">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
-<div id="splash" class="splash"><picture><source type="image/webp" srcset="splash-828.webp?v=28 828w, splash.webp?v=28 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." fetchpriority="high" decoding="async"></picture></div>
-<div id="endSplash" class="splash hidden"><picture><source type="image/webp" srcset="splash-828.webp?v=28 828w, splash.webp?v=28 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." loading="lazy" decoding="async"></picture></div>
-<div id="ended" class="ended hidden">
-  <p class="ended-title">アプリを終了しました。</p>
-  <button id="reopenBtn" class="btn">もう一度開く</button>
-</div>
+<div id="splash" class="splash" role="button" aria-label="タップで進む"><picture><source type="image/webp" srcset="splash-828.webp?v=29 828w, splash.webp?v=29 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." fetchpriority="high" decoding="async"></picture><div class="splash-hint">タップで進む</div></div>
+<div id="endSplash" class="splash hidden" role="button" aria-label="トップページへ戻る"><img src="end-image.webp?v=37" alt="Winnie." loading="lazy" decoding="async"></div>
 
 <header class="topbar">
   <span class="logo">Winnie.</span>
   <button id="closeBtn" class="btn small danger">閉じる</button>
 </header>
 
+<div id="notices" class="notices" aria-live="polite"></div>
+
 <main id="main">
   <!-- ホーム -->
   <section id="view-home" class="view">
     <div class="card mascot-card">
-      <picture><source type="image/webp" srcset="icons/icon-192.webp?v=28"><img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん"></picture>
-      <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
-      <p class="mascot-sub">登録はいりません。気持ちのままに、そっと置いていってください。</p>
+      <picture><source type="image/webp" srcset="icons/icon-192.webp?v=29"><img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん"></picture>
+      <div class="mobile-only intro-lines">
+        <p class="mascot-tagline">やさしいひとことを届ける、<br>匿名メッセージアプリです。</p>
+        <p class="mascot-sub">登録はいりません。気持ちのままに、<br>そっ───と置いていってください。</p>
+      </div>
+      <div class="pc-only">
+        <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
+        <p class="mascot-sub">登録はいりません。気持ちのままに、そっ───と置いていってください。</p>
+      </div>
     </div>
     <div class="card profile-card">
       <div class="profile-row">
@@ -68,7 +72,7 @@
       <div class="scan-box">
         <div class="profile-label">お相手のコードを読み取る</div>
         <div class="row wrap">
-          <input id="scanInput" class="input grow" type="text" placeholder="コードの文字を貼り付けても読み取れます">
+          <input id="scanInput" class="input grow" type="text" placeholder="4桁のコードでも読み取れます">
           <button id="scanBtn" class="btn">読み取る</button>
           <button id="cameraBtn" class="btn ghost">カメラで読み取る</button>
         </div>
@@ -90,6 +94,10 @@
           <button id="choiceCancel" class="btn ghost small">キャンセル</button>
         </div>
       </div>
+      <div class="row wrap">
+        <button id="notifyBtn" class="btn ghost small" aria-pressed="true">通知：オン</button>
+        <span id="notifyNote" class="small-note"></span>
+      </div>
       <div id="blockBox" class="block-box hidden">
         <div class="profile-label">ブロック中の方</div>
         <ul id="blockList" class="plain-list"></ul>
@@ -99,6 +107,9 @@
     <div id="roomCards"></div>
 
     <div class="card info-card">
+      <div class="row wrap">
+        <button id="aboutBtn" class="btn ghost small">about Winnie.</button>
+      </div>
       <ul class="info-list">
         <li>会員登録は不要です。</li>
         <li>メール認証も不要です。</li>
@@ -232,6 +243,28 @@
   </section>
 </main>
 
+<div id="aboutOverlay" class="about-overlay hidden" role="dialog" aria-label="about Winnie.">
+  <div class="about-inner">
+    <div class="about-head">
+      <h2>about Winnie.</h2>
+      <button id="aboutClose" class="btn ghost small">閉じる</button>
+    </div>
+    <div class="about-body">
+      <img class="about-img" src="icons/icon-192.webp?v=29" alt="Winnie. のうさぎさんとくまさん" width="192" height="192" decoding="async">
+      <div class="about-text">
+        <p class="mobile-only intro-lines">やさしいひとことを届ける、<br>匿名メッセージアプリです。<br>登録はいりません。気持ちのままに、<br>そっ───と置いていってください。</p>
+        <p class="pc-only">やさしいひとことを届ける、匿名メッセージアプリです。登録はいりません。気持ちのままに、そっ───と置いていってください。</p>
+        <p>はじめまして。Winnie. を作った ［ assie ，Productions - Fukuoka ．］です。福岡で活動しています。</p>
+        <p>Winnie. は、登録しなくても気軽に話せる匿名メッセージアプリです。名前を出さずに、そっと言葉を置いていける場所として作りました。</p>
+        <p>ルームは6つあります。コードやQRコードで1対1で話せる「りんりん」「ろんろん」、グループの「れんれん」、前に話した人を優先して探す「るんるん」、SNSでログインした方だけの「らんらん」、匿名の掲示板「名無しさん」です。</p>
+        <p>使ってみた感想や、不具合の連絡は、Tsukutta の掲載ページのコメント欄で教えてもらえるとうれしいです。</p>
+        <p><a href="https://tsukutta.app/apps/aa365d27-1266-4ee4-8c4c-d88171e326e1" target="_blank" rel="noopener">Tsukutta の Winnie. 掲載ページ</a></p>
+        <p><a href="https://www.fukuoka.website/" target="_blank" rel="noopener">fukuoka.website</a></p>
+      </div>
+    </div>
+  </div>
+</div>
+
 <nav id="tabbar">
   <button data-view="home" class="tab active"><span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg></span><span class="tab-label">ホーム</span></button>
   <button data-view="rinrin" class="tab"><span class="tab-icon" aria-hidden="true">✿</span><span class="tab-label">りんりん</span></button>
@@ -252,6 +285,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab28"></script>
+<script src="app.js?v=20261213-tab39"></script>
 </body>
 </html>

@@ -72,17 +72,34 @@ let myProfile = null;
 const chats = {}; // key -> {type,id,el,poll}
 let activeView = 'home';
 
-/* ---------- 起動時の画像（5秒） ---------- */
+/* ---------- 起動時の画像 ----------
+ * 表示時間は3.5秒（ユーザー指定）。タップですぐ進めます。
+ * 読み込みは裏で進み、3.5秒たてば読み込み中でも先に画面を出します。 */
 function hideSplash(el) {
   el.classList.add('fade-out');
   setTimeout(() => { el.classList.add('hidden'); el.classList.remove('fade-out'); }, 380);
 }
-setTimeout(() => hideSplash($('#splash')), 5000);
+const splashStart = Date.now();
+let splashDone = false;
+function finishSplash() {
+  if (splashDone) return;
+  splashDone = true;
+  hideSplash($('#splash'));
+}
+$('#splash').addEventListener('click', finishSplash);
+setTimeout(() => { const hint = $('.splash-hint'); if (hint) hint.classList.add('show'); }, 1200);
+setTimeout(finishSplash, 3500);
+let markReady;
+const appReady = new Promise((resolve) => { markReady = resolve; });
+appReady.then(() => {
+  const wait = Math.max(0, 3500 - (Date.now() - splashStart));
+  setTimeout(finishSplash, wait);
+});
 window.addEventListener('load', () => {
   const registerSw = () => {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
-        .then((registration) => registration.update())
+        .then((registration) => { window.__winnieSwRegistration = registration; registration.update(); })
         .catch(() => {});
     }
   };
@@ -91,18 +108,21 @@ window.addEventListener('load', () => {
 });
 
 /* ---------- 終了ボタン ---------- */
+/* 閉じる：画像を3.5秒表示してからトップページへ戻ります。タップでスキップできます */
+let endTimer = null;
+function finishClose() {
+  if (endTimer) { clearTimeout(endTimer); endTimer = null; }
+  hideSplash($('#endSplash'));
+  showView('home');
+  $('#main').scrollTop = 0;
+}
 $('#closeBtn').addEventListener('click', () => {
-  $('#endSplash').classList.remove('hidden');
-  setTimeout(() => {
-    hideSplash($('#endSplash'));
-    $('#ended').classList.remove('hidden');
-  }, 5000);
+  const el = $('#endSplash');
+  el.classList.remove('hidden', 'fade-out');
+  if (endTimer) clearTimeout(endTimer);
+  endTimer = setTimeout(finishClose, 3500);
 });
-$('#reopenBtn').addEventListener('click', () => {
-  $('#ended').classList.add('hidden');
-  $('#splash').classList.remove('hidden');
-  setTimeout(() => hideSplash($('#splash')), 5000);
-});
+$('#endSplash').addEventListener('click', finishClose);
 
 /* ---------- 入力中はタブバーを引っ込める（キーボード・入力欄に被らない） ---------- */
 document.addEventListener('focusin', (e) => {
@@ -149,13 +169,16 @@ for (const id of ['#myQr', '#rinrinQr']) {
   });
   img.addEventListener('load', () => { delete img.dataset.retried; });
 }
-const DEFAULT_ICON = 'icons/icon-192.webp?v=28';
+const DEFAULT_ICON = 'icons/icon-192.webp?v=29';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
 }
 function renderProfile() {
-  $('#myLabel').textContent = myProfile.label;
+  /* 自分の画面だけ「名前（コード：数字）」と出す。初期名のときは数字を重ねない */
+  const code = String(myProfile.anonId || '').split('_').pop();
+  const baseName = myProfile.displayName || '名無しさん';
+  $('#myLabel').textContent = code ? `${baseName}（コード：${code}）` : myProfile.label;
   $('#myIcon').src = myProfile.iconUrl || DEFAULT_ICON;
   $('#nameInput').value = myProfile.displayName || '';
   $('#myQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE:' + myProfile.publicId);
@@ -299,7 +322,7 @@ $('#cameraBtn').addEventListener('click', (ev) => {
 $('#scanBtn').addEventListener('click', doScan);
 /* 交換コードを読み取ったら、れんれん（グループ）かろんろん（1対1）か選んでもらいます */
 let pendingScan = null; // { payload, result } result は交換処理の結果（選び直しでも使い回します）
-function doScan() {
+async function doScan() {
   const v = $('#scanInput').value.trim();
   if (!v) return;
   if (v.startsWith('WINNIE-ROOM:')) { // りんりんルーム招待はそのまま入室
@@ -309,11 +332,23 @@ function doScan() {
     joinRinrin();
     return;
   }
-  pendingScan = { payload: v, result: null };
-  $('#choiceGroup').classList.add('hidden');
-  $('#scanChoice').classList.remove('hidden');
-  $('#scanMsg').textContent = 'コードを読み取りました。どちらでお話ししますか？';
-  $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  /* 選択画面を出す前に相手がいるか確認します（4桁コード等の補正はサーバー側）。
+     見つからないときは選択画面を出さず、入力し直せる状態に戻します。 */
+  hideScanChoice();
+  $('#scanMsg').textContent = '相手を探しています…';
+  try {
+    const r = await post('/api/qr/scan', { payload: v, preview: true });
+    pendingScan = { payload: v, result: null };
+    $('#choiceGroup').classList.add('hidden');
+    $('#scanChoice').classList.remove('hidden');
+    $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。どちらでお話ししますか？`;
+    $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) {
+    hideScanChoice();
+    $('#scanMsg').textContent = e.message;
+    $('#scanInput').focus();
+    $('#scanInput').select();
+  }
 }
 function hideScanChoice() {
   pendingScan = null;
@@ -347,7 +382,7 @@ $('#choiceRonron').addEventListener('click', async () => {
     $('#scanMsg').textContent = `${partner.label} さんと交換が成立しました。`;
     showView('ronron');
     createChat($('#ronronChat'), 'pair', partner.publicId, partner.label + ' さん');
-  } catch (e) { $('#scanMsg').textContent = e.message; }
+  } catch (e) { hideScanChoice(); $('#scanMsg').textContent = e.message; }
 });
 $('#choiceRenren').addEventListener('click', async () => {
   try {
@@ -369,7 +404,7 @@ $('#choiceRenren').addEventListener('click', async () => {
       list.appendChild(btn);
     });
     $('#choiceGroup').classList.remove('hidden');
-  } catch (e) { $('#scanMsg').textContent = e.message; }
+  } catch (e) { hideScanChoice(); $('#scanMsg').textContent = e.message; }
 });
 async function inviteToGroup(groupId, groupName) {
   if (!pendingScan || !pendingScan.result) return;
@@ -974,6 +1009,185 @@ function openThread(threadId, title) {
   createChat($('#threadView'), 'thread', String(threadId), title);
 }
 
+
+/* ---------- 受け取り側へのお知らせ・通知 ----------
+ * コードを見せていた側・招待された側・入室された側の画面が変わるよう、
+ * 数秒ごとに新しい出来事を取りに行き、上部バーで知らせます。
+ * ブラウザ通知は、許可されていて画面が見えていない時だけ出します。 */
+let lastEventId = null;
+const seenEventIds = new Set();
+let eventPolling = false;
+const lastNoticeAt = {}; // 同じ場所の新着通知を短時間に繰り返さない
+
+function noticeText(ev) {
+  const who = `${ev.actorLabel} さん`;
+  switch (ev.type) {
+    case 'exchange': return `${who}とつながりました。`;
+    case 'group_invite': return `${who}に「${ev.refName || 'グループ'}」へ招待されました。`;
+    case 'group_join': return `${who}が「${ev.refName || 'グループ'}」に入りました。`;
+    case 'rinrin_join': return `${who}がりんりんルームに入りました。`;
+    case 'message': return `${who}から新しいメッセージが届きました。`;
+    default: return '新しいお知らせがあります。';
+  }
+}
+function openFromNotice(ev) {
+  if (ev.type === 'exchange') {
+    showView('ronron');
+    createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん');
+  } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
+    showView('renren');
+    createChat($('#renrenChat'), 'group', String(ev.refId), ev.refName || 'グループ');
+  } else if (ev.type === 'rinrin_join') {
+    showView('rinrin');
+    openRinrin(Number(ev.refId), ev.refName || '');
+    loadRinrinMine();
+  } else if (ev.type === 'message') {
+    const [kind, id] = String(ev.refId || '').split(/:(.+)/);
+    if (kind === 'room') { showView('rinrin'); openRinrin(Number(id), ev.refName || ''); }
+    else if (kind === 'group') { showView('renren'); createChat($('#renrenChat'), 'group', id, ev.refName || 'グループ'); }
+    else if (kind === 'pair') { showView('ronron'); createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん'); }
+    else if (kind === 'match') { showView('runrun'); }
+  }
+}
+function browserNotify(ev, text) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!document.hidden) return; // 見えている時は上部バーで足ります
+  const opts = { body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=29' };
+  const reg = window.__winnieSwRegistration;
+  if (reg && reg.showNotification) {
+    reg.showNotification('Winnie.', opts).catch(() => {});
+  } else {
+    try {
+      const n = new Notification('Winnie.', opts);
+      n.onclick = () => { window.focus(); openFromNotice(ev); n.close(); };
+    } catch {}
+  }
+}
+function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
+function showNotice(ev) {
+  const text = noticeText(ev);
+  if (!notifyEnabled()) {
+    /* 通知オフ：バーもブラウザ通知も出さない。一覧の更新（画面の変化）は続ける */
+    if (activeView === 'ronron') loadPairs();
+    if (activeView === 'renren') loadGroups();
+    if (activeView === 'rinrin') loadRinrinMine();
+    return;
+  }
+  browserNotify(ev, text);
+  /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
+  if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
+  const wrap = $('#notices');
+  while (wrap.children.length >= 3) wrap.firstChild.remove();
+  const box = document.createElement('div');
+  box.className = 'notice';
+  const t = document.createElement('div');
+  t.className = 'notice-text';
+  t.textContent = text;
+  box.appendChild(t);
+  const row = document.createElement('div');
+  row.className = 'row wrap';
+  const addBtn = (label, fn, ghost) => {
+    const b = document.createElement('button');
+    b.className = 'btn small' + (ghost ? ' ghost' : '');
+    b.textContent = label;
+    b.addEventListener('click', () => { box.remove(); fn(); });
+    row.appendChild(b);
+  };
+  if (ev.type === 'exchange') {
+    addBtn('ろんろんルームへ', () => openFromNotice(ev));
+    addBtn('れんれんルームへ', () => showView('renren'), true);
+  } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
+    addBtn('グループを開く', () => openFromNotice(ev));
+  } else if (ev.type === 'rinrin_join' || ev.type === 'message') {
+    addBtn('開く', () => openFromNotice(ev));
+  }
+  addBtn('閉じる', () => {}, true);
+  box.appendChild(row);
+  wrap.appendChild(box);
+  /* 一覧が古いままにならないよう、開いている画面だけ更新する */
+  if (activeView === 'ronron') loadPairs();
+  if (activeView === 'renren') loadGroups();
+  if (activeView === 'rinrin') loadRinrinMine();
+}
+async function pollEvents() {
+  if (eventPolling || lastEventId == null || document.hidden) return;
+  eventPolling = true;
+  try {
+    const r = await api(`/api/events?since=${lastEventId}`);
+    (r.events || []).forEach((ev) => {
+      if (seenEventIds.has(ev.id)) return;
+      seenEventIds.add(ev.id);
+      /* 同じ場所の新着は30秒に1回まで（サーバー側でも1分に1回に抑えています） */
+      if (ev.type === 'message') {
+        const key = ev.refId || '';
+        if (Date.now() - (lastNoticeAt[key] || 0) < 30000) return;
+        lastNoticeAt[key] = Date.now();
+      }
+      showNotice(ev);
+    });
+    if (typeof r.latestEventId === 'number' && r.latestEventId > lastEventId) {
+      lastEventId = r.latestEventId;
+      store.set('winnie_last_event', String(lastEventId));
+    }
+  } catch {} finally { eventPolling = false; }
+}
+function startEventPolling(baseline) {
+  const stored = store.get('winnie_last_event');
+  if (stored != null && stored !== '') {
+    lastEventId = Number(stored) || 0;
+  } else if (typeof baseline === 'number') {
+    /* 初回は今までの出来事をまとめて出さず、ここから先だけ知らせる */
+    lastEventId = baseline;
+    store.set('winnie_last_event', String(lastEventId));
+  } else {
+    lastEventId = 0;
+  }
+  pollEvents();
+  setInterval(pollEvents, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollEvents(); });
+  window.addEventListener('focus', pollEvents);
+}
+/* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
+ * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */
+function refreshNotifyBtn() {
+  const btn = $('#notifyBtn');
+  const note = $('#notifyNote');
+  const on = notifyEnabled();
+  btn.textContent = on ? '通知：オン' : '通知：オフ';
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.classList.toggle('ghost', !on);
+  if (!on) {
+    note.textContent = 'お知らせは出しません。画面の更新はそのままです。';
+  } else if (!('Notification' in window)) {
+    note.textContent = '画面を開いている間は、上のお知らせで分かります。';
+  } else if (Notification.permission === 'granted') {
+    note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
+  } else if (Notification.permission === 'denied') {
+    note.textContent = '画面の外への通知はブラウザの設定で許可できます。画面を開いている間は、上のお知らせで分かります。';
+  } else {
+    note.textContent = '押すと、画面の外への通知の許可も聞かれます。';
+  }
+}
+$('#notifyBtn').addEventListener('click', async () => {
+  const turningOn = !notifyEnabled();
+  store.set('winnie_notify_off', turningOn ? '0' : '1');
+  if (turningOn && 'Notification' in window && Notification.permission === 'default') {
+    try { await Notification.requestPermission(); } catch {}
+  }
+  refreshNotifyBtn();
+});
+refreshNotifyBtn();
+
+/* ---------- Winnie.について ---------- */
+$('#aboutBtn').addEventListener('click', () => {
+  $('#aboutOverlay').classList.remove('hidden');
+  $('#aboutOverlay').scrollTop = 0;
+});
+$('#aboutClose').addEventListener('click', () => {
+  $('#aboutOverlay').classList.add('hidden');
+  showView('home');
+});
+
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
@@ -982,8 +1196,11 @@ function openThread(threadId, title) {
     myProfile = r.profile;
     renderProfile();
     renderBlocks(r.blocks || []);
+    startEventPolling(r.latestEventId);
   } catch {
     await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
+    startEventPolling(null);
   }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
+  markReady();
 })();

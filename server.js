@@ -133,6 +133,22 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.send_log (
   sent_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_send_log ON ${SCHEMA}.send_log(device_id, sent_at);
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.scan_log (
+  device_id TEXT NOT NULL,
+  sent_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scan_log ON ${SCHEMA}.scan_log(device_id, sent_at);
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.events (
+  id SERIAL PRIMARY KEY,
+  recipient TEXT NOT NULL,
+  type TEXT NOT NULL,
+  actor_device TEXT NOT NULL,
+  actor_public TEXT NOT NULL,
+  ref_id TEXT,
+  ref_name TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_recipient ON ${SCHEMA}.events(recipient, id);
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.admin_login_fails (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -151,8 +167,20 @@ function createApp(pool) {
 
   async function initSchema() { await pool.query(SCHEMA_SQL); }
 
+  /* プロフィールの短時間キャッシュ（スマホ高速化）。
+   * 認証・ポーリングのたびにNeonへ往復すると1回約0.3秒かかるため、
+   * 10秒だけ覚えます。名前・アイコン・合言葉の変更時はすぐ忘れます。 */
+  const profileCache = new Map();
+  function forgetProfile(deviceId) { profileCache.delete(deviceId); }
   async function getProfile(deviceId) {
-    return one(`SELECT * FROM ${T('profiles')} WHERE device_id = $1`, [deviceId]);
+    const hit = profileCache.get(deviceId);
+    if (hit && Date.now() - hit.at < 10000) return hit.profile;
+    const profile = await one(`SELECT * FROM ${T('profiles')} WHERE device_id = $1`, [deviceId]);
+    if (profile) {
+      if (profileCache.size > 500) profileCache.clear();
+      profileCache.set(deviceId, { profile, at: Date.now() });
+    }
+    return profile;
   }
   async function randomAnonId() {
     for (;;) {
@@ -209,10 +237,38 @@ function createApp(pool) {
   }
   const pairKey = (pa, pb) => [pa.public_id, pb.public_id].sort().join(':');
 
+  /* ---------- 受け取り側へのお知らせ ----------
+   * コードを見せていた側・招待された側・入室された側の画面が変わるよう、
+   * 出来事を events に残し、画面側が数秒ごとに取りに来ます（常時接続なし）。
+   * ブロックしている相手からのお知らせは出しません。 */
+  async function notify(recipient, type, actorProfile, refId, refName) {
+    if (!recipient || !actorProfile || recipient === actorProfile.device_id) return;
+    if (await mutuallyBlocked(recipient, actorProfile.device_id)) return;
+    await q(`INSERT INTO ${T('events')} (recipient, type, actor_device, actor_public, ref_id, ref_name, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [recipient, type, actorProfile.device_id, actorProfile.public_id,
+       refId == null ? null : String(refId), refName || null, now()]);
+  }
+  /* 新着メッセージのお知らせは、同じ相手・同じ場所なら1分に1回まで（うるさくしない） */
+  async function notifyMessage(recipient, actorProfile, channelKey, channelName) {
+    if (!recipient || recipient === actorProfile.device_id) return;
+    const recent = await one(
+      `SELECT 1 AS x FROM ${T('events')} WHERE recipient = $1 AND type = 'message'
+         AND actor_device = $2 AND ref_id = $3 AND created_at > $4`,
+      [recipient, actorProfile.device_id, channelKey, now() - 60000]);
+    if (recent) return;
+    await notify(recipient, 'message', actorProfile, channelKey, channelName);
+  }
+  async function latestEventId(deviceId) {
+    const r = await one(`SELECT MAX(id) AS m FROM ${T('events')} WHERE recipient = $1`, [deviceId]);
+    return (r && r.m) || 0;
+  }
+
   /* ---------- 認証トークン ---------- */
   async function issueToken(deviceId) {
     const token = crypto.randomBytes(32).toString('base64url');
     await q(`UPDATE ${T('profiles')} SET token_hash = $1 WHERE device_id = $2`, [sha256(token), deviceId]);
+    forgetProfile(deviceId);
     return token;
   }
   function tokenMatches(token, storedHash) {
@@ -223,18 +279,18 @@ function createApp(pool) {
   }
 
   /* ---------- 送信回数の制限（1分間に10件まで。トランザクションで数えます） ---------- */
-  async function rateOk(deviceId) {
+  async function rateOk(deviceId, table = 'send_log', limit = 10) {
     const t = now();
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       /* 同じ端末の同時送信を直列化する */
       await client.query(`SELECT device_id FROM ${T('profiles')} WHERE device_id = $1 FOR UPDATE`, [deviceId]);
-      await client.query(`DELETE FROM ${T('send_log')} WHERE device_id = $1 AND sent_at < $2`, [deviceId, t - 60000]);
+      await client.query(`DELETE FROM ${T(table)} WHERE device_id = $1 AND sent_at < $2`, [deviceId, t - 60000]);
       const r = await client.query(
-        `SELECT COUNT(*)::int AS c FROM ${T('send_log')} WHERE device_id = $1 AND sent_at >= $2`, [deviceId, t - 60000]);
-      if (r.rows[0].c >= 10) { await client.query('COMMIT'); return false; }
-      await client.query(`INSERT INTO ${T('send_log')} (device_id, sent_at) VALUES ($1,$2)`, [deviceId, t]);
+        `SELECT COUNT(*)::int AS c FROM ${T(table)} WHERE device_id = $1 AND sent_at >= $2`, [deviceId, t - 60000]);
+      if (r.rows[0].c >= limit) { await client.query('COMMIT'); return false; }
+      await client.query(`INSERT INTO ${T(table)} (device_id, sent_at) VALUES ($1,$2)`, [deviceId, t]);
       await client.query('COMMIT');
       return true;
     } catch (e) {
@@ -247,6 +303,8 @@ function createApp(pool) {
   async function cleanup() {
     const t = now();
     await q(`DELETE FROM ${T('send_log')} WHERE sent_at < $1`, [t - 60000]);
+    await q(`DELETE FROM ${T('scan_log')} WHERE sent_at < $1`, [t - 60000]);
+    await q(`DELETE FROM ${T('events')} WHERE created_at < $1`, [t - 30 * DAY]);
     const deadRooms = await q(`SELECT id FROM ${T('rooms')} WHERE expires_at < $1 OR closed = 1`, [t]);
     for (const r of deadRooms) {
       await q(`DELETE FROM ${T('messages')} WHERE channel_type='room' AND channel_id=$1`, [String(r.id)]);
@@ -364,7 +422,32 @@ function createApp(pool) {
   }
   /* 起動時まとめ取得：プロフィール＋ブロック一覧を1回の通信で返す（スマホの読み込み短縮） */
   app.post('/api/bootstrap', h(async (req, res) => {
-    res.json({ profile: publicProfile(req.profile), blocks: await blocksOf(req.deviceId) });
+    const [blocks, latest] = await Promise.all([blocksOf(req.deviceId), latestEventId(req.deviceId)]);
+    res.json({ profile: publicProfile(req.profile), blocks, latestEventId: latest });
+  }));
+  /* お知らせ取得：since より新しい出来事だけ返す。since=-1 は基準位置の確認だけ。 */
+  app.get('/api/events', h(async (req, res) => {
+    const since = Number(req.query.since);
+    if (!Number.isFinite(since) || since < 0) {
+      return res.json({ events: [], latestEventId: await latestEventId(req.deviceId) });
+    }
+    const [latest, rows] = await Promise.all([
+      latestEventId(req.deviceId),
+      q(`SELECT e.*, p.display_name, p.anon_id FROM ${T('events')} e
+           LEFT JOIN ${T('profiles')} p ON p.device_id = e.actor_device
+           LEFT JOIN ${T('blocks')} b ON b.device_id = $1 AND b.blocked_public = e.actor_public
+          WHERE e.recipient = $1 AND e.id > $2 AND b.device_id IS NULL
+          ORDER BY e.id ASC LIMIT 20`, [req.deviceId, Math.floor(since)]),
+    ]);
+    res.json({
+      latestEventId: latest,
+      events: rows.map((e) => ({
+        id: e.id, type: e.type,
+        actorPublic: e.actor_public,
+        actorLabel: e.anon_id ? (e.display_name || e.anon_id) : '名無しさん',
+        refId: e.ref_id, refName: e.ref_name, createdAt: Number(e.created_at),
+      })),
+    });
   }));
   app.post('/api/profile/token/reissue', h(async (req, res) => {
     res.json({ ok: true, deviceToken: await issueToken(req.deviceId) });
@@ -373,6 +456,7 @@ function createApp(pool) {
     const name = (req.body && req.body.name != null) ? String(req.body.name).trim() : null;
     if (name && name.length > 24) return res.status(400).json({ error: '名前は24文字まででお願いします。' });
     await q(`UPDATE ${T('profiles')} SET display_name = $1 WHERE device_id = $2`, [name || null, req.deviceId]);
+    forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.post('/api/profile/icon', h(async (req, res) => {
@@ -384,10 +468,12 @@ function createApp(pool) {
     if (buf.length > 4 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎます。' });
     const mime = 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]);
     await q(`UPDATE ${T('profiles')} SET icon_data = $1, icon_mime = $2 WHERE device_id = $3`, [buf, mime, req.deviceId]);
+    forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.delete('/api/profile/icon', h(async (req, res) => {
     await q(`UPDATE ${T('profiles')} SET icon_data = NULL, icon_mime = NULL WHERE device_id = $1`, [req.deviceId]);
+    forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.get('/api/icon/:publicId', h(async (req, res) => {
@@ -459,9 +545,12 @@ function createApp(pool) {
     const rows = await q(
       `SELECT * FROM ${T('messages')} WHERE channel_type = $1 AND channel_id = $2 AND deleted = 0 AND hidden = 0 ORDER BY id ASC LIMIT 500`,
       [type, acc.channelId || id]);
+    const blockedDevices = new Set((await q(
+      `SELECT blocked_device FROM ${T('blocks')} WHERE device_id = $1`, [req.deviceId]))
+      .map((b) => b.blocked_device));
     const out = [];
     for (const r of rows) {
-      if (r.sender !== req.deviceId && (await isBlockedBy(req.deviceId, r.sender))) continue;
+      if (r.sender !== req.deviceId && blockedDevices.has(r.sender)) continue;
       out.push({
         id: r.id, mine: r.sender === req.deviceId, label: r.sender_label,
         senderPublic: r.sender_public,
@@ -482,6 +571,24 @@ function createApp(pool) {
       `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
       [type, acc.channelId || id, req.deviceId, req.profile.public_id, acc.label, body, now()]);
+    /* 開いていない場所への新着を、相手側へお知らせする（らんらん・掲示板は対象外） */
+    try {
+      if (type === 'room') {
+        const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [Number(id) || 0]);
+        const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [Number(id) || 0]);
+        for (const m of mems) await notifyMessage(m.device_id, req.profile, `room:${id}`, room ? room.code : null);
+      } else if (type === 'group') {
+        const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [Number(id) || 0]);
+        const mems = await q(`SELECT device_id FROM ${T('group_members')} WHERE group_id = $1`, [Number(id) || 0]);
+        for (const m of mems) await notifyMessage(m.device_id, req.profile, `group:${id}`, g ? g.name : null);
+      } else if (type === 'pair') {
+        const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
+        if (other) await notifyMessage(other.device_id, req.profile, `pair:${req.profile.public_id}`, null);
+      } else if (type === 'match') {
+        const m = await one(`SELECT * FROM ${T('matches')} WHERE id = $1`, [Number(id) || 0]);
+        if (m) await notifyMessage(m.device_a === req.deviceId ? m.device_b : m.device_a, req.profile, `match:${id}`, null);
+      }
+    } catch {}
     res.json({ id: row.id });
   }));
   app.post('/api/messages/delete', h(async (req, res) => {
@@ -536,7 +643,11 @@ function createApp(pool) {
     const members = (await one(`SELECT COUNT(*)::int AS c FROM ${T('room_members')} WHERE room_id = $1`, [room.id])).c;
     const already = await one(`SELECT 1 AS x FROM ${T('room_members')} WHERE room_id = $1 AND device_id = $2`, [room.id, req.deviceId]);
     if (!already && members >= 2) return res.status(403).json({ error: 'このルームは1対1専用です。もう満員です。' });
-    if (!already) await q(`INSERT INTO ${T('room_members')} (room_id, device_id) VALUES ($1,$2)`, [room.id, req.deviceId]);
+    if (!already) {
+      await q(`INSERT INTO ${T('room_members')} (room_id, device_id) VALUES ($1,$2)`, [room.id, req.deviceId]);
+      const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [room.id]);
+      for (const m of mems) await notify(m.device_id, 'rinrin_join', req.profile, room.id, room.code);
+    }
     res.json({ roomId: room.id, code: room.code });
   }));
   app.post('/api/rinrin/close', h(async (req, res) => {
@@ -559,22 +670,70 @@ function createApp(pool) {
   app.get('/api/qr/mine', (req, res) => {
     res.json({ publicId: req.profile.public_id, payload: `WINNIE:${req.profile.public_id}` });
   });
+  /* コード入力の補正：4桁数字だけ／名無しさん_XXXX／全角数字／前後の空白・記号でも
+     匿名IDの数字部分が一致する相手を探します（2026-12-13「エラー補正」）。
+     表示名に（コード：○○○○）と出すようになったため、その4桁でつながれるようにします。 */
+  function extractFourDigitCode(raw) {
+    const t = String(raw || '').normalize('NFKC').trim();
+    /* 交換コード・招待コード等の英数字コードは対象外（数字4桁だけの形のみ補正） */
+    const named = t.match(/(?:名無しさん[_\- ]?|コード\s*[:：]?\s*)(\d{4})(?!\d)/);
+    if (named) return named[1];
+    const m = t.match(/^[^0-9A-Za-z]*(\d{4})[^0-9A-Za-z]*$/);
+    return m ? m[1] : null;
+  }
+  async function findByFourDigitCode(digits) {
+    const anon = `名無しさん_${digits}`;
+    /* anon_id は一意。るんるん固定ID（runrun_id）が同じ数字の別人がいる場合は候補に入れ、
+       最近活動した人を優先します（活動＝直近の書き込み、無ければ登録の新しい順）。 */
+    const rows = await q(
+      `SELECT * FROM ${T('profiles')} WHERE anon_id = $1 OR runrun_id = $1`, [anon]);
+    if (!rows.length) return null;
+    for (const r of rows) {
+      const m = await one(`SELECT MAX(created_at) AS last_active FROM ${T('messages')} WHERE sender = $1`, [r.device_id]);
+      r.last_active = (m && m.last_active) || 0;
+    }
+    rows.sort((a, b) =>
+      (Number(b.last_active) - Number(a.last_active)) ||
+      ((b.anon_id === anon) - (a.anon_id === anon)) ||
+      (Number(b.created_at) - Number(a.created_at)));
+    return rows[0];
+  }
   app.post('/api/qr/scan', h(async (req, res) => {
+    /* 4桁コードの総当たり対策：読み取り試行は1分間に10回まで（送信制限とは別枠） */
+    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+    }
     let payload = String((req.body || {}).payload || '').trim();
-    if (payload.startsWith('WINNIE:')) payload = payload.slice('WINNIE:'.length);
-    const target = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [payload]);
-    if (!target) return res.status(404).json({ error: '相手が見つかりません。' });
-    if (target.device_id === req.deviceId) return res.status(400).json({ error: '自分のコードです。' });
+    if (payload.startsWith('WINNIE:')) payload = payload.slice('WINNIE:'.length).trim();
+    let target = payload
+      ? await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [payload])
+      : null;
+    if (!target) {
+      const digits = extractFourDigitCode(payload);
+      if (digits) target = await findByFourDigitCode(digits);
+    }
+    if (!target) return res.status(404).json({ error: '相手が見つかりませんでした。コードを確認してください。' });
+    if (target.device_id === req.deviceId) {
+      return res.status(400).json({ error: '自分のコードです。お相手のコードを入れてください。' });
+    }
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手と交換できません。' });
+    const partner = { publicId: target.public_id, label: target.display_name || target.anon_id };
+    /* preview のときは相手の確認だけ（交換はまだ成立させない）。選択画面を出す前の検証用。 */
+    if ((req.body || {}).preview) {
+      return res.json({ ok: true, preview: true, established: await pairEstablished(req.deviceId, target.device_id), partner });
+    }
     /* コードが一致したらチャット可能（2026-12-13 ユーザー指示。双方向スキャン待ちより優先） */
+    const wasEstablished = await pairEstablished(req.deviceId, target.device_id);
     await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (scanner, target_public) DO NOTHING`, [req.deviceId, target.public_id, now()]);
     await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (scanner, target_public) DO NOTHING`, [target.device_id, req.profile.public_id, now()]);
+    /* コードを見せていた側の画面が変わるよう、成立した時だけお知らせする */
+    if (!wasEstablished) await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, null);
     res.json({
       ok: true,
       established: await pairEstablished(req.deviceId, target.device_id),
-      partner: { publicId: target.public_id, label: target.display_name || target.anon_id },
+      partner,
     });
   }));
   app.get('/api/pairs', h(async (req, res) => {
@@ -626,8 +785,13 @@ function createApp(pool) {
     if (!code) return res.status(400).json({ error: 'コードを入れてください。' });
     const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE join_code = $1`, [code]);
     if (!g) return res.status(404).json({ error: 'コードが一致するグループがありません。コードを確かめてください。' });
+    const alreadyMember = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [g.id, req.deviceId]);
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [g.id, req.deviceId]);
+    if (!alreadyMember) {
+      const mems = await q(`SELECT device_id FROM ${T('group_members')} WHERE group_id = $1`, [g.id]);
+      for (const m of mems) await notify(m.device_id, 'group_join', req.profile, g.id, g.name);
+    }
     res.json({ ok: true, groupId: g.id, name: g.name, code: g.join_code });
   }));
   app.post('/api/groups/invite', h(async (req, res) => {
@@ -640,8 +804,13 @@ function createApp(pool) {
       return res.status(403).json({ error: 'コードが一致した方だけを招待できます。' });
     }
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手を招待できません。' });
+    const alreadyMember = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [gid, target.device_id]);
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [gid, target.device_id]);
+    if (!alreadyMember) {
+      const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [gid]);
+      await notify(target.device_id, 'group_invite', req.profile, gid, g ? g.name : null);
+    }
     res.json({ ok: true });
   }));
   app.get('/api/groups/mine', h(async (req, res) => {
@@ -665,6 +834,7 @@ function createApp(pool) {
       for (let i = 0; i < 20; i++) {
         try {
           await q(`UPDATE ${T('profiles')} SET runrun_id = $1 WHERE device_id = $2`, [await randomAnonId(), deviceId]);
+          forgetProfile(deviceId);
           break;
         } catch (e) { if (e.code !== '23505') throw e; }
       }
@@ -1036,7 +1206,9 @@ async function main() {
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: false },
-    max: 5,
+    max: 10,
+    keepAlive: true,
+    idleTimeoutMillis: 60000,
   });
   const { app, initSchema, cleanup } = createApp(pool);
   await initSchema();
