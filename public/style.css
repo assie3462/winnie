@@ -235,7 +235,7 @@ body.keyboard-open .chat-form { bottom: 8px; }
 /* 浮かぶピル型タブバー */
 #tabbar {
   position: fixed; left: 6px; right: 6px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 40;
-  display: grid; grid-template-columns: repeat(6, 1fr) 1.28fr; gap: 2px;
+  display: grid; grid-template-columns: repeat(6, 1fr) 1.28fr; gap: 3px;
   background: rgba(22, 40, 31, 0.96);
   border: 2px solid var(--line); border-radius: 24px;
   box-shadow: var(--shadow-lg); padding: 5px;
@@ -244,14 +244,18 @@ body.keyboard-open .chat-form { bottom: 8px; }
 }
 body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 0; pointer-events: none; }
 #tabbar .tab {
-  min-width: 0; background: transparent; border: none; color: var(--muted);
-  /* 選択中も円形に膨らまず、タブ幅いっぱいの角丸ピルに収める */
-  border-radius: 16px; padding: 8px 1px; font-size: clamp(10.5px, 2.85vw, 15px); letter-spacing: 0.01em;
+  min-width: 0; border: none; color: #eaffea;
+  /* 全タブを「ホーム」と同じ緑ピル型ボタンに。非選択は落ち着いた緑 */
+  background: linear-gradient(180deg, #2f7d47, #256b3a);
+  border-radius: 999px; padding: 8px 1px; font-size: clamp(10.5px, 2.85vw, 15px); letter-spacing: 0.01em;
   font-weight: 700; cursor: pointer; min-height: 46px; user-select: none; -webkit-user-select: none; white-space: nowrap;
   display: flex; align-items: center; justify-content: center;
-  transition: background 0.12s ease, color 0.12s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 5px rgba(0, 0, 0, 0.25);
+  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
 }
-#tabbar .tab.active { color: #fff; background: linear-gradient(180deg, #1cc93a, var(--green)); font-weight: 800; box-shadow: 0 3px 8px rgba(7, 177, 35, 0.3); }
+#tabbar .tab:active { transform: scale(0.96); }
+/* 選択中は鮮やかな緑＋太字で区別 */
+#tabbar .tab.active { color: #fff; background: linear-gradient(180deg, #1cc93a, var(--green)); font-weight: 800; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 3px 8px rgba(7, 177, 35, 0.45); }
 
 .modal {
   position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, 0.55);
