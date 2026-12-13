@@ -254,6 +254,115 @@ async function main() {
   }
   check('1分10件まで許可・11件目は429', okCount === 10 && lastStatus === 429, `ok=${okCount} last=${lastStatus}`);
 
+  console.log('[エラー補正・不具合検証]');
+  const P = { deviceId: 'device-pppp-0010', token: null };
+  const Q = { deviceId: 'device-qqqq-0011', token: null };
+  const R = { deviceId: 'device-rrrr-0012', token: null };
+  for (const c of [P, Q, R]) await call(c, 'POST', '/api/profile', {});
+  // 部外者は他人のルームの投稿を通報できない
+  r = await call(P, 'POST', '/api/rinrin/create', {});
+  const pRoom = r.json.roomId, pCode = r.json.code;
+  await call(Q, 'POST', '/api/rinrin/join', { code: pCode });
+  r = await call(P, 'POST', '/api/messages', { type: 'room', id: String(pRoom), body: '部屋の中だけの話' });
+  const pMsg = r.json.id;
+  r = await call(R, 'POST', '/api/report', { messageId: pMsg });
+  check('部外者は他人のルームの投稿を通報できない403', r.status === 403);
+  r = await call(Q, 'GET', `/api/messages?type=room&id=${pRoom}`);
+  check('部外者の通報で投稿が消えていない', r.json.messages.some((m) => m.id === pMsg));
+  // りんりん退出で席が空く
+  r = await call(Q, 'POST', '/api/rinrin/leave', { roomId: pRoom });
+  check('りんりんルームから出られる', r.status === 200);
+  r = await call(Q, 'GET', `/api/messages?type=room&id=${pRoom}`);
+  check('出た後は読めない403', r.status === 403);
+  r = await call(R, 'POST', '/api/rinrin/join', { code: pCode });
+  check('退出で空いた席に別の人が入れる', r.status === 200);
+  r = await call(P, 'POST', '/api/rinrin/leave', { roomId: pRoom });
+  check('作った方は退出ではなく閉じる案内400', r.status === 400);
+  // コード総当たり制限
+  const S = { deviceId: 'device-ssss-0013', token: null };
+  await call(S, 'POST', '/api/profile', {});
+  let joinLast = 0;
+  for (let i = 0; i < 11; i++) joinLast = (await call(S, 'POST', '/api/rinrin/join', { code: 'ZZZZZZZZ' })).status;
+  check('りんりん入室の試行は1分10回まで・11回目は429', joinLast === 429, `last=${joinLast}`);
+  const T = { deviceId: 'device-tttt-0014', token: null };
+  await call(T, 'POST', '/api/profile', {});
+  let gJoinLast = 0;
+  for (let i = 0; i < 11; i++) gJoinLast = (await call(T, 'POST', '/api/groups/join', { code: 'ZZZZZZZZ' })).status;
+  check('グループ入室の試行は1分10回まで・11回目は429', gJoinLast === 429, `last=${gJoinLast}`);
+  // グループ退出
+  r = await call(P, 'POST', '/api/groups/create', { name: '退出テスト' });
+  const pGid = r.json.groupId, pGCode = r.json.code;
+  await call(Q, 'POST', '/api/groups/join', { code: pGCode });
+  r = await call(Q, 'POST', '/api/groups/leave', { groupId: pGid });
+  check('グループから出られる', r.status === 200);
+  r = await call(Q, 'GET', `/api/messages?type=group&id=${pGid}`);
+  check('グループを出た後は読めない403', r.status === 403);
+  // 最新500件が見える（501件目以降が隠れない）
+  const pPub = (await call(P, 'GET', '/api/qr/mine')).json.publicId;
+  for (let i = 1; i <= 505; i++) {
+    await pool.query(
+      `INSERT INTO winnie.messages (channel_type, channel_id, sender, sender_public, sender_label, body, created_at)
+       VALUES ('thread',$1,$2,$3,'検証',$4,$5)`,
+      [String(tid), P.deviceId, pPub, '検証' + i, Date.now() + i]);
+  }
+  r = await call(Q, 'GET', `/api/messages?type=thread&id=${tid}`);
+  check('500件を超えても最新の投稿が見える',
+    r.json.messages.length === 500 && r.json.messages[r.json.messages.length - 1].body === '検証505');
+  // 掲示板の返信数に非表示・削除済みを含めない
+  r = await call(A, 'POST', '/api/board/threads', { category: '質問', title: '返信数テスト' });
+  const tid2 = r.json.threadId;
+  r = await call(B, 'POST', '/api/messages', { type: 'thread', id: String(tid2), body: '消える返信' });
+  await call(B, 'POST', '/api/messages/delete', { messageId: r.json.id });
+  r = await call(A, 'GET', '/api/board/threads');
+  check('返信数に削除済みを含めない', r.json.threads.find((t) => t.id === tid2).replyCount === 0);
+  // QR生成はWinnie.のコードだけ
+  const evilQr = await fetch(base + '/api/qr.svg?data=' + encodeURIComponent('https://example.com/'));
+  check('知らないURLのQRは作らない400', evilQr.status === 400);
+  // 壊れたJSON・知らないAPI
+  const badJson = await fetch(base + '/api/profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-device-id': P.deviceId, 'x-device-token': P.token },
+    body: '{bad',
+  });
+  check('壊れた内容は400で案内', badJson.status === 400);
+  r = await call(P, 'GET', '/api/nonexistent');
+  check('知らないAPIはJSONの404', r.status === 404 && !!r.json.error);
+  // アイコンの中身検証・名前の制御文字
+  r = await call(P, 'POST', '/api/profile/icon', {
+    dataUrl: 'data:image/png;base64,' + Buffer.from('<html>not image</html>').toString('base64'),
+  });
+  check('画像でないアイコンは400', r.status === 400);
+  r = await call(P, 'POST', '/api/profile/name', { name: 'あ\nいう' });
+  check('名前の制御文字は取り除かれる', r.status === 200 && !/[\n]/.test(r.json.displayName));
+  // お知らせが20件を超えても続きを取れる
+  const U = { deviceId: 'device-uuuu-0015', token: null };
+  await call(U, 'POST', '/api/profile', {});
+  for (let i = 0; i < 25; i++) {
+    await pool.query(
+      `INSERT INTO winnie.events (recipient, type, actor_device, actor_public, created_at) VALUES ($1,'exchange',$2,$3,$4)`,
+      [U.deviceId, P.deviceId, pPub, Date.now()]);
+  }
+  r = await call(U, 'GET', '/api/events?since=0');
+  const firstLatest = r.json.latestEventId;
+  check('お知らせ20件で切れても続きの位置が進みすぎない',
+    r.json.events.length === 20 && firstLatest === Math.max(...r.json.events.map((e) => e.id)));
+  r = await call(U, 'GET', `/api/events?since=${firstLatest}`);
+  check('お知らせの続きが取れる', r.json.events.length === 5);
+  // 待ち行列の幽霊とつながらない
+  const V = { deviceId: 'device-vvvv-0016', token: null };
+  const W = { deviceId: 'device-wwww-0017', token: null };
+  await call(V, 'POST', '/api/profile', {});
+  await call(W, 'POST', '/api/profile', {});
+  r = await call(V, 'POST', '/api/runrun/start', {});
+  check('るんるん待機（幽霊検証）', r.json.status === 'waiting');
+  await pool.query(`UPDATE winnie.match_queue SET created_at = $1 WHERE device_id = $2`,
+    [Date.now() - 3600000, V.deviceId]);
+  r = await call(W, 'POST', '/api/runrun/start', {});
+  check('1時間前の待ち行列とはつながらない', r.json.status === 'waiting');
+  r = await call(V, 'POST', '/api/runrun/start', {});
+  check('戻ってきたら今待っている人とつながる', r.json.status === 'matched');
+  await call(V, 'POST', '/api/runrun/end', {});
+
   console.log('[管理画面]');
   async function adminLogin(pw) {
     const r = await fetch(base + '/admin/login', {

@@ -3,10 +3,10 @@
  * HTMLは最新を優先しつつ、遅い回線では一定時間でキャッシュ表示に切り替えます。
  * チャットの内容（/api/）はキャッシュしません（QR・アイコン画像は除く）。
  */
-const CACHE = 'winnie-shell-v39';
+const CACHE = 'winnie-shell-v40';
 const SHELL = [
-  './style.css?v=20261213-tab39',
-  './app.js?v=20261213-tab39',
+  './style.css?v=20261213-tab40',
+  './app.js?v=20261213-tab40',
   './manifest.json',
   './splash-828.webp?v=29',
   './icons/icon-192.webp?v=29',
@@ -55,7 +55,8 @@ self.addEventListener('fetch', (e) => {
       if (!cached) return network;
       const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 900));
       const winner = await Promise.race([network.catch(() => null), timeout]);
-      return winner || cached;
+      /* サーバーがエラーを返した時は、キャッシュの画面を出す */
+      return (winner && winner.status === 200) ? winner : (cached || winner);
     })());
     return;
   }
