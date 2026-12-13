@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 47; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 51; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -1465,7 +1465,9 @@ function noticeText(ev) {
   }
 }
 function openFromNotice(ev) {
-  if (ev.type === 'exchange') {
+  if (ev.type === 'exchange' && ev.refName === 'renren') {
+    showView('renren');
+  } else if (ev.type === 'exchange') {
     showView('ronron');
     createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん');
   } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
@@ -1516,16 +1518,19 @@ function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
 let pendingAutoOpen = null;
 function autoOpenTarget(ev) {
   /* 旧い画面から読み取られた場合（選んだルームが付いていない exchange）も
-     ろんろんとして開きます。後かられんれん招待が来ればそちらへ切り替わります。 */
-  if (ev.type === 'exchange') return 'pair:' + ev.actorPublic;
+     ろんろんとして開きます。後かられんれん招待が来ればそちらへ切り替わります。
+     れんれん選択の時点でも、受け取った側をすぐれんれん画面へ切り替えます。 */
+  if (ev.type === 'exchange') return ev.refName === 'renren' ? 'renren:' + ev.actorPublic : 'pair:' + ev.actorPublic;
   if (ev.type === 'group_invite' || ev.type === 'group_join') return 'group:' + ev.refId;
+  if (ev.type === 'rinrin_join') return 'room:' + ev.refId;
   return null;
 }
 function isFreshAutoOpen(ev, nowMs) {
-  /* 何時間も前の出来事で急に画面が飛ばないよう、自動切替は10分以内のものだけ。
+  /* 何時間も前の出来事で急に画面が飛ばないよう、自動切替は30分以内のものだけ。
      古いものはお知らせバーで知らせます。時刻が無いものは新しいものとして扱います。 */
   if (!ev.createdAt) return true;
-  return (nowMs || Date.now()) - ev.createdAt < 10 * 60 * 1000;
+  const age = (nowMs || Date.now()) - ev.createdAt;
+  return age < 30 * 60 * 1000; // 端末の時計が少しずれていても開く（未来時刻も可）
 }
 function prepareAutoOpenSurface() {
   /* 起動画像・閉じる画像・紹介ページ・カメラが前に出ていても、チャットが見える状態にする */
@@ -1535,20 +1540,36 @@ function prepareAutoOpenSurface() {
   $('#aboutOverlay').classList.add('hidden');
   if (typeof activeScanStop !== 'undefined' && activeScanStop) activeScanStop();
 }
-function tryAutoOpen(ev) {
+function autoOpenVisible(ev) {
+  /* 切り替えたつもりで見えていない、を防ぐため表示状態まで確かめる */
+  const view = ev.type === 'exchange' && ev.refName === 'renren' ? 'renren'
+    : ev.type === 'exchange' ? 'ronron'
+    : (ev.type === 'group_invite' || ev.type === 'group_join') ? 'renren'
+    : ev.type === 'rinrin_join' ? 'rinrin' : null;
+  if (!view || activeView !== view) return false;
+  const el = $('#view-' + view);
+  if (!el || el.classList.contains('hidden')) return false;
+  if (view === 'renren' && ev.type === 'exchange') return true; // 招待待ち画面
+  const chatEl = view === 'ronron' ? $('#ronronChat') : view === 'renren' ? $('#renrenChat') : $('#rinrinChat');
+  return !!(chatEl && chatEl.querySelector('.chat'));
+}
+function tryAutoOpen(ev, force) {
   const targetKey = autoOpenTarget(ev);
-  if (!targetKey || !isFreshAutoOpen(ev)) return false;
+  if (!targetKey || (!force && !isFreshAutoOpen(ev))) return false;
   if (document.hidden) { pendingAutoOpen = ev; return true; }
   prepareAutoOpenSurface();
   openFromNotice(ev);
+  if (!autoOpenVisible(ev)) throw new Error('auto-open not visible');
   pendingAutoOpen = null;
+  if (ev.id != null) store.set('winnie_opened_event', String(ev.id));
   return true;
 }
 function retryPendingAutoOpen() {
   if (!pendingAutoOpen || document.hidden) return;
   const ev = pendingAutoOpen;
   try {
-    if (tryAutoOpen(ev)) return;
+    /* 画面が見えていない間に受け取った分は、戻ってきたら古くても必ず開く */
+    if (tryAutoOpen(ev, true)) return;
   } catch {}
   pendingAutoOpen = ev; // 失敗したら次の確認でまた開く
 }
@@ -1567,9 +1588,20 @@ function showNotice(ev) {
   }
   browserNotify(ev, text);
   if (autoOpened && !document.hidden) {
-    /* チャットへ切り替わったのでバーは出さない。一覧だけ新しくする */
+    /* 切り替わったことが分かるよう、短いお知らせを出して自動で消す */
+    const wrap0 = $('#notices');
+    const box0 = document.createElement('div');
+    box0.className = 'notice';
+    const t0 = document.createElement('div');
+    t0.className = 'notice-text';
+    t0.textContent = ev.type === 'exchange' && ev.refName === 'renren'
+      ? `${ev.actorLabel} さんかられんれんルームの招待が届きます。` : text;
+    box0.appendChild(t0);
+    wrap0.appendChild(box0);
+    setTimeout(() => box0.remove(), 6000);
     if (activeView === 'ronron') loadPairs();
     if (activeView === 'renren') loadGroups();
+    if (activeView === 'rinrin') loadRinrinMine();
     return;
   }
   /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
@@ -1652,6 +1684,22 @@ async function startEventPolling(baseline) {
   const stored = store.get('winnie_last_event');
   if (stored != null && stored !== '') {
     lastEventId = Number(stored) || 0;
+    /* 古い画面が既読だけ進めて開かなかった場合の救済：起動のたびに直近を確認し、
+       まだ開いていない30分以内の交換・招待があればすぐチャットへ切り替える */
+    try {
+      const r = await api('/api/events?recent=1');
+      const openedId = Number(store.get('winnie_opened_event') || 0);
+      const evs = (r.events || []).filter((ev) => autoOpenTarget(ev) && isFreshAutoOpen(ev) && Number(ev.id) > openedId);
+      if (evs.length) {
+        const ev = evs[evs.length - 1];
+        seenEventIds.add(ev.id);
+        try { tryAutoOpen(ev); } catch { pendingAutoOpen = ev; }
+      }
+      if (typeof r.latestEventId === 'number' && r.latestEventId > lastEventId) {
+        lastEventId = r.latestEventId;
+        store.set('winnie_last_event', String(lastEventId));
+      }
+    } catch {}
   } else {
     /* 初回・保存が消えた直後でも、直前に届いた「つながりました」を取りこぼさないよう、
        最近の出来事を確認して、10分以内のろんろん／れんれんだけすぐ開きます。
@@ -1680,6 +1728,9 @@ async function startEventPolling(baseline) {
     pollEvents();
   });
   window.addEventListener('focus', () => { retryPendingAutoOpen(); pollEvents(); });
+  /* iPhoneで戻ってきた時（ページが復元された時）もすぐ確認する */
+  window.addEventListener('pageshow', () => { retryPendingAutoOpen(); pollEvents(); checkAppVersion(); });
+  window.addEventListener('online', () => { retryPendingAutoOpen(); pollEvents(); });
 }
 /* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
  * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */

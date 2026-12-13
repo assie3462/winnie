@@ -386,8 +386,8 @@ async function main() {
   r = await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${kPub}`, choice: 'renren' });
   check('れんれん選択でも成立', r.status === 200 && r.json.established === true);
   r = await call(K, 'GET', '/api/events?since=0');
-  check('れんれん選択ではろんろん用のお知らせを出さない',
-    !r.json.events.some((e) => e.type === 'exchange'));
+  check('れんれん選択でも受け手へ知らせる（れんれん画面へすぐ切替・ろんろん誤開なし）',
+    r.json.events.some((e) => e.type === 'exchange' && e.refName === 'renren'));
   r = await call(I, 'POST', '/api/groups/create', { name: '自動切替グループ' });
   const gid2 = r.json.groupId;
   r = await call(I, 'POST', '/api/groups/invite', { groupId: gid2, publicId: kPub });
@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab50');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab51');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -435,10 +435,22 @@ async function main() {
   check('画面: 新着メッセージは自動切替の対象外',
     autoOpenTarget({ type: 'message', refId: 'pair:p1' }) === null);
   const nowMs = Date.now();
-  check('画面: 10分以内の出来事は自動切替する',
-    isFreshAutoOpen({ createdAt: nowMs - 60 * 1000 }, nowMs) === true);
+  check('画面: 30分以内の出来事は自動切替する',
+    isFreshAutoOpen({ createdAt: nowMs - 20 * 60 * 1000 }, nowMs) === true);
   check('画面: 古い出来事は自動切替しない（バーで知らせる）',
     isFreshAutoOpen({ createdAt: nowMs - 60 * 60 * 1000 }, nowMs) === false);
+  check('画面: れんれん選択の時点でも受け手が切り替わる',
+    autoOpenTarget({ type: 'exchange', refName: 'renren', actorPublic: 'p1' }) === 'renren:p1');
+  check('画面: りんりん入室でも作成側がチャットへ切り替わる',
+    autoOpenTarget({ type: 'rinrin_join', refId: 3 }) === 'room:3');
+  check('画面: 起動のたび直近を確認して未開封を救済する',
+    appSrc.includes('winnie_opened_event') && appSrc.includes("api('/api/events?recent=1')"));
+  check('画面: iPhone復帰（pageshow）でもすぐ確認する',
+    appSrc.includes("'pageshow'"));
+  check('画面: 切り替えた画面が見えているか確かめる',
+    appSrc.includes('autoOpenVisible'));
+  check('画面: 画面の版がサーバーと一致（旧キャッシュ誤検知なし）',
+    appSrc.includes('const APP_TAB = 51;'));
   check('画面: 入力途中・別チャット中でも止める条件が無い',
     !appSrc.includes('autoOpenBusy'));
   check('画面: 失敗したら次の確認で開き直す（pending再試行）',

@@ -363,7 +363,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab50' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab51' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -895,9 +895,11 @@ function createApp(pool) {
        group_invite で知らせるので、ここでは知らせない（間違ってろんろんを開かない）。
        選択が無い旧来の読み取りは、成立した時だけ従来どおり知らせる。 */
     const choice = String((req.body || {}).choice || '');
-    if (choice === 'ronron') {
-      await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, 'ronron');
-    } else if (choice !== 'renren' && !wasEstablished) {
+    if (choice === 'ronron' || choice === 'renren') {
+      /* れんれん選択でも、受け取った側の画面をすぐれんれんへ切り替えるため知らせる。
+         グループ招待が届いたら group_invite でグループのチャットへ切り替わる。 */
+      await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, choice);
+    } else if (!wasEstablished) {
       await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, null);
     }
     res.json({
