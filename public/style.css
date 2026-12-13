@@ -244,10 +244,10 @@ body.keyboard-open .chat-form { bottom: 8px; }
 }
 body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 0; pointer-events: none; }
 #tabbar .tab {
-  min-width: 0; color: var(--green-deep);
-  /* 全タブがピル型ボタン。非選択は中抜き（緑の枠線のみ・背景透明） */
+  min-width: 0; color: var(--muted);
+  /* PC版元の色：非選択は枠なし・地なし・落ち着いた文字色 */
   background: transparent;
-  border: 2px solid var(--mint-strong);
+  border: none;
   border-radius: 999px; padding: 8px 1px; font-size: clamp(10.5px, 2.85vw, 15px); letter-spacing: 0.01em;
   font-weight: 700; cursor: pointer; min-height: 46px; user-select: none; -webkit-user-select: none; white-space: nowrap;
   display: flex; align-items: center; justify-content: center;
