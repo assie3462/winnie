@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" href="splash.jpg" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab9">
+<link rel="stylesheet" href="style.css?v=20261213-tab10">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -71,6 +71,22 @@
         </div>
         <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
         <div id="scanMsg" class="small-note"></div>
+        <div id="scanChoice" class="scan-choice hidden">
+          <div class="scan-choice-title">どちらでお話ししますか？</div>
+          <div class="scan-choice-btns">
+            <button id="choiceRenren" class="btn">れんれんルーム（グループ）</button>
+            <button id="choiceRonron" class="btn">ろんろんルーム（1対1）</button>
+          </div>
+          <div id="choiceGroup" class="hidden">
+            <div class="small-note">お相手を招待するグループを選んでください。</div>
+            <div id="choiceGroupList" class="row wrap"></div>
+            <div class="row wrap">
+              <input id="choiceGroupName" class="input grow" type="text" placeholder="新しいグループの名前">
+              <button id="choiceGroupCreate" class="btn ghost">作って招待する</button>
+            </div>
+          </div>
+          <button id="choiceCancel" class="btn ghost small">キャンセル</button>
+        </div>
       </div>
       <div id="blockBox" class="block-box hidden">
         <div class="profile-label">ブロック中の方</div>
@@ -224,6 +240,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab9"></script>
+<script src="app.js?v=20261213-tab10"></script>
 </body>
 </html>

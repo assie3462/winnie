@@ -225,23 +225,101 @@ $('#cameraBtn').addEventListener('click', (ev) => {
   });
 });
 $('#scanBtn').addEventListener('click', doScan);
-async function doScan() {
+/* 交換コードを読み取ったら、れんれん（グループ）かろんろん（1対1）か選んでもらいます */
+let pendingScan = null; // { payload, result } result は交換処理の結果（選び直しでも使い回します）
+function doScan() {
   const v = $('#scanInput').value.trim();
   if (!v) return;
-  if (v.startsWith('WINNIE-ROOM:')) { // ルーム招待だった場合
+  if (v.startsWith('WINNIE-ROOM:')) { // りんりんルーム招待はそのまま入室
+    hideScanChoice();
     showView('rinrin');
     $('#rinrinCode').value = v.slice('WINNIE-ROOM:'.length);
     joinRinrin();
     return;
   }
-  try {
-    const r = await post('/api/qr/scan', { payload: v });
-    $('#scanMsg').textContent = r.established
-      ? `${r.partner.label} さんと交換が成立しました。ろんろんルームでお話しできます。`
-      : `${r.partner.label} さんのコードを読み取りました。お相手にもあなたのコードを読み取ってもらうと交換が成立します。`;
+  pendingScan = { payload: v, result: null };
+  $('#choiceGroup').classList.add('hidden');
+  $('#scanChoice').classList.remove('hidden');
+  $('#scanMsg').textContent = 'コードを読み取りました。どちらでお話ししますか？';
+  $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function hideScanChoice() {
+  pendingScan = null;
+  $('#scanChoice').classList.add('hidden');
+  $('#choiceGroup').classList.add('hidden');
+}
+$('#choiceCancel').addEventListener('click', () => {
+  hideScanChoice();
+  $('#scanInput').value = '';
+  $('#scanMsg').textContent = '';
+});
+async function runExchange() {
+  if (!pendingScan) return null;
+  if (!pendingScan.result) {
+    pendingScan.result = await post('/api/qr/scan', { payload: pendingScan.payload });
     loadBlocks();
+  }
+  return pendingScan.result;
+}
+function exchangeWaitMsg(r) {
+  $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。お相手にもあなたのコードを読み取ってもらうと交換が成立します。成立したら、もう一度選んでください。`;
+}
+$('#choiceRonron').addEventListener('click', async () => {
+  try {
+    const r = await runExchange();
+    if (!r) return;
+    if (!r.established) { exchangeWaitMsg(r); return; }
+    const partner = r.partner;
+    hideScanChoice();
+    $('#scanInput').value = '';
+    $('#scanMsg').textContent = `${partner.label} さんと交換が成立しました。`;
+    showView('ronron');
+    createChat($('#ronronChat'), 'pair', partner.publicId, partner.label + ' さん');
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+});
+$('#choiceRenren').addEventListener('click', async () => {
+  try {
+    const r = await runExchange();
+    if (!r) return;
+    if (!r.established) { exchangeWaitMsg(r); return; }
+    $('#scanMsg').textContent = `${r.partner.label} さんと交換が成立しました。招待するグループを選んでください。`;
+    const g = await api('/api/groups/mine');
+    const list = $('#choiceGroupList');
+    list.innerHTML = '';
+    if (!g.groups.length) {
+      list.innerHTML = '<div class="small-note">グループはまだありません。下で新しく作れます。</div>';
+    }
+    g.groups.forEach((gr) => {
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost small';
+      btn.textContent = `「${gr.name}」に招待する`;
+      btn.addEventListener('click', () => inviteToGroup(gr.groupId, gr.name));
+      list.appendChild(btn);
+    });
+    $('#choiceGroup').classList.remove('hidden');
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+});
+async function inviteToGroup(groupId, groupName) {
+  if (!pendingScan || !pendingScan.result) return;
+  const partner = pendingScan.result.partner;
+  try {
+    await post('/api/groups/invite', { groupId, publicId: partner.publicId });
+    hideScanChoice();
+    $('#scanInput').value = '';
+    $('#scanMsg').textContent = `${partner.label} さんを「${groupName}」に招待しました。`;
+    showView('renren');
+    createChat($('#renrenChat'), 'group', String(groupId), groupName);
   } catch (e) { $('#scanMsg').textContent = e.message; }
 }
+$('#choiceGroupCreate').addEventListener('click', async () => {
+  const name = $('#choiceGroupName').value.trim();
+  if (!name) { $('#scanMsg').textContent = '新しいグループの名前を入れてください。'; return; }
+  try {
+    const g = await post('/api/groups/create', { name });
+    $('#choiceGroupName').value = '';
+    await inviteToGroup(g.groupId, g.name);
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+});
 
 /* ---------- ブロック一覧 ---------- */
 async function loadBlocks() {
@@ -455,8 +533,10 @@ $('#rinrinCamera').addEventListener('click', (ev) => {
     if (text.startsWith('WINNIE-ROOM:')) {
       $('#rinrinCode').value = text.slice('WINNIE-ROOM:'.length).trim();
       joinRinrin();
-    } else if (text.startsWith('WINNIE:')) {
-      alert('これは交換用のコードです。ホームの「お相手のコードを読み取る」で読み取ってください。');
+    } else if (text.startsWith('WINNIE:')) { // 交換コードならホームで選択肢を出す
+      showView('home');
+      $('#scanInput').value = text;
+      doScan();
     } else {
       alert('りんりんルームの招待コードではありませんでした。お相手の招待QRコードを読み取ってください。');
     }
