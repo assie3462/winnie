@@ -24,8 +24,8 @@
   --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.35);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-html { scroll-padding-top: 76px; scroll-padding-bottom: 122px; -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; padding: 0; width: 100%; max-width: 100%; overflow-x: hidden; overflow-x: clip; }
+html { scroll-padding-top: 76px; scroll-padding-bottom: 122px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   background-color: var(--bg);
   /* 黒板：消し跡のムラとチョークの粉 */
@@ -43,12 +43,14 @@ body {
   font-family: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-size: 17px; line-height: 1.65;
   padding-bottom: calc(114px + env(safe-area-inset-bottom));
-  overflow-x: clip;
+  min-height: 100vh; min-height: -webkit-fill-available; min-height: 100dvh;
   -webkit-tap-highlight-color: transparent;
 }
-/* 黒板の木枠と四隅の陰 */
+/* 黒板の木枠と四隅の陰。Safariではツールバーの出入りで
+ * fixed inset:0 の下端が画面外に残るため、高さを表示領域に合わせる */
 body::after {
-  content: ""; position: fixed; inset: 0; z-index: 30; pointer-events: none;
+  content: ""; position: fixed; top: 0; left: 0; right: 0; z-index: 30; pointer-events: none;
+  height: 100vh; height: -webkit-fill-available; height: 100dvh;
   box-shadow:
     inset 0 0 0 8px #5d3f27,
     inset 0 0 0 10px #7a5636,
@@ -95,6 +97,7 @@ main { max-width: 760px; margin: 0 auto; padding: 10px 16px 20px; }
 .view { display: block; }
 
 .card {
+  max-width: 100%; min-width: 0; overflow-wrap: anywhere;
   background: var(--card); border: 2px solid var(--line); border-radius: 26px;
   padding: 16px; margin: 14px 0; box-shadow: var(--shadow);
 }
@@ -144,9 +147,11 @@ main { max-width: 760px; margin: 0 auto; padding: 10px 16px 20px; }
 .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
 .wrap { flex-wrap: wrap; }
 .grow { flex: 1 1 150px; min-width: 0; }
+.row > * { min-width: 0; max-width: 100%; }
 .row > .btn, .row > .file-label { flex: none; }
 
 .input {
+  min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none;
   background: rgba(0, 0, 0, 0.24); border: 2px solid var(--line); border-radius: 18px;
   padding: 10px 14px; min-height: 48px; font-size: 16px;
   scroll-margin-bottom: 112px;
@@ -187,7 +192,7 @@ select.input {
 /* QR表示部分。カメラで読み取る時は、この枠の中で映像が動く（2026-12-13 ユーザー指示） */
 .qr-stage { position: relative; width: min(200px, 100%); aspect-ratio: 1; margin: 6px auto; }
 .qr { width: 100%; height: 100%; display: block; background: #fff; border-radius: 20px; padding: 8px; border: 2px solid var(--line); box-shadow: var(--shadow); }
-.code-text { font-size: 22px; letter-spacing: 3px; font-weight: bold; color: var(--green-deep); margin-top: 6px; }
+.code-text { max-width: 100%; overflow-wrap: anywhere; font-size: 22px; letter-spacing: 3px; font-weight: bold; color: var(--green-deep); margin-top: 6px; }
 .scan-video {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
   border-radius: 20px; border: 2px solid var(--line); box-shadow: var(--shadow); background: #000;
@@ -216,7 +221,7 @@ select.input {
   padding: 14px; margin: 12px 0; box-shadow: var(--shadow);
 }
 .chat-title { font-weight: 800; color: var(--green-deep); margin-bottom: 8px; overflow-wrap: anywhere; }
-.messages { max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.messages { max-height: 46vh; max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
 .msg {
   max-width: 85%; padding: 9px 14px; align-self: flex-start;
   background: rgba(255, 255, 255, 0.07); border: 2px solid rgba(255, 181, 158, 0.4);
@@ -264,7 +269,9 @@ body.keyboard-open .chat-form { bottom: 8px; }
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   border: 2px solid var(--line); border-radius: 26px;
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3); padding: 6px;
-  max-width: 740px; margin: 0 auto; max-height: calc(100dvh - 36px - env(safe-area-inset-bottom));
+  max-width: min(740px, calc(100% - 12px)); margin: 0 auto;
+  max-height: calc(100vh - 36px - env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 36px - env(safe-area-inset-bottom));
   transition: transform 0.25s ease, opacity 0.25s ease;
 }
 body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 0; pointer-events: none; }
@@ -315,6 +322,7 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
 /* スマホ幅でもPC版と同じ画面構成。寸法だけ縮めて2列・7タブを保つ。
  * 木枠は四辺12px。スマホでは全要素を枠の内側（左右18px以上）に収める。 */
 @media (max-width: 699px) {
+  body { padding-bottom: calc(126px + env(safe-area-inset-bottom)); }
   .topbar {
     top: 12px; margin: 12px calc(18px + env(safe-area-inset-right)) 0 calc(18px + env(safe-area-inset-left));
     padding: 10px 14px 8px; border-radius: 0 0 18px 18px;
@@ -359,6 +367,14 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
 img, video { max-width: 100%; }
 
 @media (max-width: 340px) { #tabbar .tab { font-size: clamp(7px, 2.26vw, 8.5px); } }
+
+/* iPhone Safari対策：固定背景の暴れ・横はみ出し・ツールバーで枠がずれる問題 */
+@supports (-webkit-touch-callout: none) {
+  html, body { overflow-x: hidden; }
+  body { background-attachment: scroll; }
+  #tabbar { transform: translateZ(0); -webkit-transform: translateZ(0); }
+  body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); -webkit-transform: translateY(calc(100% + 28px)); }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
