@@ -286,6 +286,14 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 #tabbar .tab-icon svg { width: 17px; height: 17px; display: block; }
+/* ルームの記号はホームのカードと同一（✿♡★♪☀✎）、チップの色もカードに合わせる */
+#tabbar .tab-icon { font-size: 16px; line-height: 1; }
+#tabbar .tab[data-view="rinrin"] .tab-icon { background: var(--mint); }
+#tabbar .tab[data-view="renren"] .tab-icon { background: var(--pink-soft); }
+#tabbar .tab[data-view="runrun"] .tab-icon { background: var(--butter); }
+#tabbar .tab[data-view="ranran"] .tab-icon { background: var(--lavender); }
+#tabbar .tab[data-view="ronron"] .tab-icon { background: var(--peach-soft); }
+#tabbar .tab[data-view="board"] .tab-icon { background: var(--sky-soft); }
 #tabbar .tab-label { line-height: 1.2; }
 /* 選択中：チップは緑塗り＋白アイコン、ラベルはカード見出しの明るい緑 */
 #tabbar .tab.active { color: var(--green-deep); font-weight: 800; }
@@ -341,7 +349,7 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
     gap: 2px; padding: 5px; border-radius: 22px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   }
   #tabbar .tab { overflow: hidden; font-size: clamp(7px, 2.26vw, 12px); min-height: 50px; padding: 4px 0 3px; gap: 2px; }
-  #tabbar .tab-icon { width: 27px; height: 27px; }
+  #tabbar .tab-icon { width: 27px; height: 27px; font-size: 14px; }
   #tabbar .tab-icon svg { width: 15px; height: 15px; }
   .splash, .ended, .modal { inset: 12px; }
   .modal { padding: 10px; }
