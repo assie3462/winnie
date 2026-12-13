@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=29" fetchpriority="high">
 <link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=29" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab33">
+<link rel="stylesheet" href="style.css?v=20261213-tab34">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -101,6 +101,9 @@
     <div id="roomCards"></div>
 
     <div class="card info-card">
+      <div class="row wrap">
+        <button id="aboutBtn" class="btn ghost small">Winnie.について</button>
+      </div>
       <ul class="info-list">
         <li>会員登録は不要です。</li>
         <li>メール認証も不要です。</li>
@@ -234,6 +237,26 @@
   </section>
 </main>
 
+<div id="aboutOverlay" class="about-overlay hidden" role="dialog" aria-label="Winnie.について">
+  <div class="about-inner">
+    <div class="about-head">
+      <h2>Winnie.について</h2>
+      <button id="aboutClose" class="btn ghost small">閉じる</button>
+    </div>
+    <div class="about-body">
+      <img class="about-img" src="icons/icon-192.webp?v=29" alt="Winnie. のうさぎさんとくまさん" width="192" height="192" decoding="async">
+      <div class="about-text">
+        <p>はじめまして。Winnie. を作った assie，です。福岡で活動しています。</p>
+        <p>Winnie. は、登録しなくても気軽に話せる匿名メッセージアプリです。名前を出さずに、そっと言葉を置いていける場所として作りました。</p>
+        <p>ルームは6つあります。コードやQRコードで1対1で話せる「りんりん」「ろんろん」、グループの「れんれん」、前に話した人を優先して探す「るんるん」、SNSでログインした方だけの「らんらん」、匿名の掲示板「名無しさん」です。</p>
+        <p>使ってみた感想や、不具合の連絡は、Tsukutta の掲載ページのコメント欄で教えてもらえるとうれしいです。</p>
+        <p><a href="https://tsukutta.app/apps/aa365d27-1266-4ee4-8c4c-d88171e326e1" target="_blank" rel="noopener">Tsukutta の Winnie. 掲載ページ</a></p>
+        <p><a href="https://fukuoka.website/" target="_blank" rel="noopener">assie, Productions - Fukuoka（fukuoka.website）</a></p>
+      </div>
+    </div>
+  </div>
+</div>
+
 <nav id="tabbar">
   <button data-view="home" class="tab active"><span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg></span><span class="tab-label">ホーム</span></button>
   <button data-view="rinrin" class="tab"><span class="tab-icon" aria-hidden="true">✿</span><span class="tab-label">りんりん</span></button>
@@ -254,6 +277,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab33"></script>
+<script src="app.js?v=20261213-tab34"></script>
 </body>
 </html>

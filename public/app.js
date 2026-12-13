@@ -1161,6 +1161,16 @@ $('#notifyBtn').addEventListener('click', async () => {
 });
 refreshNotifyBtn();
 
+/* ---------- Winnie.について ---------- */
+$('#aboutBtn').addEventListener('click', () => {
+  $('#aboutOverlay').classList.remove('hidden');
+  $('#aboutOverlay').scrollTop = 0;
+});
+$('#aboutClose').addEventListener('click', () => {
+  $('#aboutOverlay').classList.add('hidden');
+  showView('home');
+});
+
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
