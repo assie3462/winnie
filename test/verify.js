@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab82');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab83');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -613,7 +613,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v82'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v83'));
   const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const styleSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
   check('画面: ホーム画面追加の案内はAndroidの前でPC版だけ改行',
@@ -654,9 +654,9 @@ async function main() {
     && indexSrc.includes('【通知あり】') && indexSrc.includes('notice-badge hidden')
     && appSrc.includes('function setNoticeBadge') && appSrc.includes("$('#noticeBadge').addEventListener('click'")
     && appSrc.includes('setNoticeBadge(ev)') && appSrc.includes('setNoticeBadge(null)')
-    && appSrc.includes('24時間で消える 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。')
-    && indexSrc.includes('<p class="note">24時間で消える 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。</p>')
-    && indexSrc.includes('「りんりん」は24時間で消える 1 ON 1 ルームだよ。４桁のコード か QRコードで招待して、お話しできるよ。')
+    && appSrc.includes('一度きりの 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。')
+    && indexSrc.includes('<p class="note">一度きりの 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。</p>')
+    && indexSrc.includes('「りんりん」は一度きりの 1 ON 1 ルームだよ。４桁のコード か QRコードで招待して、お話しできるよ。')
     && appSrc.includes('４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。')
     && indexSrc.includes('<p class="note">４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。</p>')
     && indexSrc.includes('４桁のコード（合言葉）が合ったら入れるグループチャットの「れんれん」')
