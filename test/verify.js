@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab45');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab46');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -524,6 +524,10 @@ async function main() {
     appSrc.includes('通話中') && appSrc.includes('話し終わると自動で届きます')
     && appSrc.includes('相手の声が流れています') && appSrc.includes('ミュート')
     && appSrc.includes('voice-end') && appSrc.includes('audioBase64'));
+  check('画面: 送信後は吹き出しへ自動スクロール＋自動再生は初回以外',
+    appSrc.includes('forceScroll = true') && appSrc.includes('const firstLoad = !hasLoaded'));
+  check('画面: iPhoneで再生できるmp4を優先録音',
+    appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
   check('画面: 送れなかった理由と再送ボタン',
     appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
 

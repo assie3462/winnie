@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 45; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 46; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -623,27 +623,34 @@ function createChat(container, type, id, title) {
   let voicePanel = null;
   box.querySelector('.chat-title').textContent = title;
   container.appendChild(box);
-  if (voiceOk) voicePanel = setupVoicePanel(box, type, id, () => { lastSignature = ''; refresh(); });
+  if (voiceOk) voicePanel = setupVoicePanel(box, type, id, {
+    refresh: () => refresh(),
+    onSent: () => { forceScroll = true; refresh(true); },
+  });
   const input = box.querySelector('input');
   const messagesEl = box.querySelector('.messages');
 
   let lastSignature = '';
   let refreshing = false;
-  async function refresh() {
+  let hasLoaded = false;
+  let forceScroll = false;
+  async function refresh(force) {
     if (refreshing || document.hidden) return;
     refreshing = true;
     try {
       const r = await api(`/api/messages?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
       const signature = JSON.stringify(r.messages);
-      if (signature === lastSignature) return; // 変わっていなければ描き直さない（ガタつき防止）
-      const firstLoad = lastSignature === '';
+      if (!force && signature === lastSignature) return; // 変わっていなければ描き直さない（ガタつき防止）
+      const firstLoad = !hasLoaded;
+      hasLoaded = true;
       const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
       lastSignature = signature;
       messagesEl.innerHTML = '';
       r.messages.forEach((m) => { const el = renderMessage(m, refresh, type); if (el) messagesEl.appendChild(el); });
       if (voicePanel) voicePanel.onNewMessages(r.messages, firstLoad);
-      // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
-      if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
+      // 読んでいる最中（上へスクロール中）は位置を保つ。自分の送信直後は必ず最新（吹き出し）へ
+      if (firstLoad || nearBottom || forceScroll) messagesEl.scrollTop = messagesEl.scrollHeight;
+      forceScroll = false;
     } catch (e) {
       /* 一時的な通信失敗では止めない（次の確認で自動で戻る）。
          入れない場所（403/404）の時だけ案内して確認を止める。 */
@@ -671,8 +678,8 @@ function createChat(container, type, id, title) {
       if (temp) { temp.classList.add('sending'); messagesEl.appendChild(temp); messagesEl.scrollTop = messagesEl.scrollHeight; }
       try {
         await post('/api/messages', { type, id, body: text });
-        lastSignature = '';
-        refresh();
+        forceScroll = true;
+        refresh(true);
       } catch (e) {
         if (temp) temp.remove();
         input.value = text;
@@ -737,7 +744,9 @@ async function togglePlayAudio(m, btn) {
     await el.play();
   } catch (e) {
     btn.textContent = '▶';
-    alert(e.message || '音声を聞けませんでした。');
+    alert(e && e.name === 'NotSupportedError'
+      ? 'この端末ではこの音声を再生できませんでした。相手の方に、もう一度話してもらってください。'
+      : (e.message || '音声を聞けませんでした。'));
   }
 }
 async function blobToBase64(blob) {
@@ -748,7 +757,9 @@ async function blobToBase64(blob) {
   }
   return btoa(bin);
 }
-function setupVoicePanel(box, type, id, refreshChat) {
+function setupVoicePanel(box, type, id, hooks) {
+  const refreshChat = hooks.refresh;
+  const onSent = hooks.onSent;
   const orb = box.querySelector('.voice-orb');
   const status = box.querySelector('.voice-status');
   const actions = box.querySelector('.voice-actions');
@@ -787,9 +798,10 @@ function setupVoicePanel(box, type, id, refreshChat) {
   function pickMime() {
     const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
       || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    /* iPhoneはwebmを再生できないため、どの端末でもmp4/aacを優先します */
     const list = isIOS
       ? ['audio/mp4', 'audio/aac', 'audio/webm']
-      : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+      : ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
     return list.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } });
   }
   function makeRecorder() {
@@ -806,13 +818,14 @@ function setupVoicePanel(box, type, id, refreshChat) {
   }
   async function sendSegment(seg, isRetry) {
     try {
+      if (callActive && !playingCall) status.textContent = '声を届けています…';
       const audioBase64 = await blobToBase64(seg.blob);
       await post('/api/messages', {
         type, id, audioBase64, audioMime: seg.blob.type || '', audioSeconds: seg.seconds, voiceCall: true,
       });
       pendingRetry = null;
       retryBtn.classList.add('hidden');
-      refreshChat();
+      onSent(); // 送信後は吹き出しがすぐ見える位置まで自動でスクロール
       idleStatus();
     } catch (e) {
       if (!isRetry) {
