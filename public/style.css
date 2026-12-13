@@ -454,3 +454,62 @@ img, video { max-width: 100%; }
   .about-img { max-width: 62vw; height: auto; aspect-ratio: 1; }
   .about-text { width: 100%; }
 }
+
+/* スマホで見やすく（2026-12-13 ユーザー指示）
+ * 文字を少し大きく、行間と余白を広げ、押す場所は44px以上に。
+ * 黒板背景・木枠・2列カード・7タブ・紹介文4行は維持。PC版は不変。 */
+@media (max-width: 699px) {
+  body { font-size: 17px; line-height: 1.75; }
+  main { padding-top: 8px; padding-bottom: calc(116px + env(safe-area-inset-bottom)); }
+  .topbar { padding: 10px 14px; }
+  .logo { font-size: 27px; }
+  h2 { font-size: 23px; line-height: 1.4; margin-top: 14px; }
+  .card { padding: 18px 16px; margin: 12px 0; border-radius: 24px; }
+  .card-title { font-size: 20px; line-height: 1.45; }
+  .note { font-size: 16px; line-height: 1.8; }
+  .small-note { font-size: 14px; line-height: 1.75; }
+  .profile-label { font-size: 14px; line-height: 1.5; }
+  .profile-name { font-size: 21px; line-height: 1.45; }
+  .avatar { width: 60px; height: 60px; }
+  .mascot-card { padding: 20px 14px 16px; }
+  .mascot-img { width: 112px; height: 112px; }
+  .btn { min-height: 52px; padding: 12px 20px; font-size: 16px; line-height: 1.4; }
+  .btn.small { min-height: 48px; padding: 10px 16px; font-size: 15px; }
+  .input, select.input { min-height: 52px; padding: 12px 15px; font-size: 16px; line-height: 1.5; }
+  .row { gap: 10px; margin: 10px 0; }
+  #roomCards { gap: 10px; }
+  .room-card { padding: 16px 10px 16px 52px; min-height: 122px; }
+  .room-card::before { left: 9px; width: 36px; height: 36px; font-size: 19px; }
+  .room-name { font-size: 16px; line-height: 1.45; }
+  .room-desc { font-size: 14px; line-height: 1.7; }
+  .qr-box { margin: 16px 0; }
+  .code-text { font-size: 24px; }
+  .chat { padding: 16px 14px; border-radius: 24px; }
+  .chat-title { font-size: 17px; line-height: 1.5; }
+  .messages { gap: 10px; }
+  .msg { max-width: 88%; padding: 11px 15px; font-size: 16.5px; line-height: 1.7; }
+  .msg .meta { font-size: 12.5px; line-height: 1.5; }
+  .msg .tools button { min-height: 44px; padding: 8px 16px; font-size: 14px; }
+  .chat-form { gap: 8px; padding: 5px; }
+  .chat-form .btn { flex: none; }
+  .thread-item, .group-item, .pair-item, .room-item { padding: 14px; line-height: 1.65; }
+  .tag { font-size: 12.5px; padding: 3px 11px; }
+  #runrunHistory .history-row .btn { min-height: 44px; }
+  .notice { padding: 14px 16px; }
+  .notice-text { font-size: 16px; line-height: 1.6; }
+  .about-inner { padding: 16px 16px 44px; }
+  .about-text { font-size: 16.5px; }
+  .about-text p { line-height: 1.85; margin-bottom: 14px; }
+  .about-text a { display: inline-block; padding: 6px 0; }
+  /* タブの文字を読みやすく（320pxでも5文字が収まる大きさ） */
+  #tabbar .tab { font-size: clamp(9px, 2.8vw, 11.5px); letter-spacing: -0.03em; min-height: 56px; gap: 3px; }
+  #tabbar .tab-icon { width: 29px; height: 29px; font-size: 15px; }
+  #tabbar .tab-icon svg { width: 16px; height: 16px; }
+  #tabbar .tab-label { line-height: 1.25; }
+}
+@media (max-width: 340px) {
+  #tabbar .tab { font-size: 9px; }
+  .room-card { padding-left: 48px; }
+  .room-name { font-size: 15.5px; }
+  .room-desc { font-size: 13.5px; }
+}
