@@ -423,6 +423,7 @@ function createApp(pool) {
 
   /* ---------- アプリ ---------- */
   const app = express();
+  app.disable('x-powered-by');
   if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
   function isSecureReq(req) {
     return req.secure || (process.env.TRUST_PROXY === '1' && req.header('x-forwarded-proto') === 'https');
@@ -447,7 +448,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab75' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab76' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
