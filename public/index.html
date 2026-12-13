@@ -14,16 +14,12 @@
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=29" fetchpriority="high">
 <link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=29" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab32">
+<link rel="stylesheet" href="style.css?v=20261213-tab33">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
 <div id="splash" class="splash"><picture><source type="image/webp" srcset="splash-828.webp?v=29 828w, splash.webp?v=29 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." fetchpriority="high" decoding="async"></picture></div>
-<div id="endSplash" class="splash hidden"><picture><source type="image/webp" srcset="splash-828.webp?v=29 828w, splash.webp?v=29 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." loading="lazy" decoding="async"></picture></div>
-<div id="ended" class="ended hidden">
-  <p class="ended-title">アプリを終了しました。</p>
-  <button id="reopenBtn" class="btn">もう一度開く</button>
-</div>
+<div id="endSplash" class="splash hidden" role="button" aria-label="トップページへ戻る"><img src="end-image.png?v=1" alt="Winnie." loading="lazy" decoding="async"></div>
 
 <header class="topbar">
   <span class="logo">Winnie.</span>
@@ -258,6 +254,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab32"></script>
+<script src="app.js?v=20261213-tab33"></script>
 </body>
 </html>

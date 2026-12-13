@@ -91,18 +91,21 @@ window.addEventListener('load', () => {
 });
 
 /* ---------- 終了ボタン ---------- */
+/* 閉じる：画像を5秒表示してからトップページへ戻ります。タップでスキップできます */
+let endTimer = null;
+function finishClose() {
+  if (endTimer) { clearTimeout(endTimer); endTimer = null; }
+  hideSplash($('#endSplash'));
+  showView('home');
+  $('#main').scrollTop = 0;
+}
 $('#closeBtn').addEventListener('click', () => {
-  $('#endSplash').classList.remove('hidden');
-  setTimeout(() => {
-    hideSplash($('#endSplash'));
-    $('#ended').classList.remove('hidden');
-  }, 5000);
+  const el = $('#endSplash');
+  el.classList.remove('hidden', 'fade-out');
+  if (endTimer) clearTimeout(endTimer);
+  endTimer = setTimeout(finishClose, 5000);
 });
-$('#reopenBtn').addEventListener('click', () => {
-  $('#ended').classList.add('hidden');
-  $('#splash').classList.remove('hidden');
-  setTimeout(() => hideSplash($('#splash')), 5000);
-});
+$('#endSplash').addEventListener('click', finishClose);
 
 /* ---------- 入力中はタブバーを引っ込める（キーボード・入力欄に被らない） ---------- */
 document.addEventListener('focusin', (e) => {

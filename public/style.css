@@ -411,3 +411,7 @@ img, video { max-width: 100%; }
 }
 .notice-text { font-weight: 800; color: var(--green-deep); overflow-wrap: anywhere; }
 .notice .row { margin: 8px 0 0; }
+
+/* 閉じる時の画像：枠いっぱい・文字とキャラは切らない */
+#endSplash { cursor: pointer; }
+#endSplash img { width: 100%; height: 100%; object-fit: contain; }
