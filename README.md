@@ -67,4 +67,6 @@ iPhoneの人は、ブラウザの共有ボタンから「ホーム画面に追�
 ブラウザでそのまま使えるよ。
 https://winnie-r8ug.onrender.com/
 
-#Winnie #ウィニー #匿名メッセージ #匿名チャット #登録不要 #音声チャット #Android #福岡 #アプリ開発 #SEO対策 #AIO #LLMO #AEO
+#Winnie #ウィニー #FukuokaDesign #assie #匿名メッセージ #匿名チャット #登録不要 #音声チャット #Android #福岡 #アプリ開発 #SEO対策 #AIO #LLMO #AEO
+
+制作：Fukuoka Design / assie，（assie, Productions - Fukuoka）
