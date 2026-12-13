@@ -460,7 +460,7 @@ function createChat(container, type, id, title) {
       const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
       lastSignature = signature;
       messagesEl.innerHTML = '';
-      r.messages.forEach((m) => { const el = renderMessage(m, refresh); if (el) messagesEl.appendChild(el); });
+      r.messages.forEach((m) => { const el = renderMessage(m, refresh, type); if (el) messagesEl.appendChild(el); });
       // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
       if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
@@ -490,13 +490,15 @@ function stopChat(key) {
 }
 function stopAllChats() { Object.keys(chats).forEach(stopChat); }
 
-function renderMessage(m, refresh) {
+function renderMessage(m, refresh, type) {
   if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
   const d = document.createElement('div');
   d.className = 'msg' + (m.mine ? ' mine' : '');
   const meta = document.createElement('div');
   meta.className = 'meta';
-  meta.textContent = m.label + ' ・ ' + new Date(m.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(m.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  // 自分の吹き出しは名前を出さず時刻だけ（掲示板は投稿者表示を従来どおり残す）
+  meta.textContent = (m.mine && type !== 'thread') ? time : m.label + ' ・ ' + time;
   d.appendChild(meta);
   const body = document.createElement('div');
   body.className = 'body';
