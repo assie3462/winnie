@@ -181,7 +181,7 @@ main {
   padding: 10px 14px; min-height: 48px; font-size: 16px;
   scroll-margin-bottom: 112px;
 }
-.input::placeholder { color: #b9cdb4; }
+.input::placeholder { color: #b9cdb4; font-size: 13px; }
 .input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 4px rgba(7, 177, 35, 0.15); }
 select.input {
   max-width: 100%;
