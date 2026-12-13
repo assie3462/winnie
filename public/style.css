@@ -137,6 +137,9 @@ main {
 /* 指定の紹介文：スマホ版は4行、PC版は改行なしで同じ文を出す。 */
 .mobile-only { display: none; }
 .pc-only { display: block; }
+/* PC版だけの改行（スマホ版では改行しない） */
+.pc-br { display: none; }
+@media (min-width: 700px) { .pc-br { display: inline; } }
 @media (max-width: 699px) {
   .mobile-only { display: block; }
   .pc-only { display: none; }
