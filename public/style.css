@@ -132,7 +132,7 @@ main {
   /* 指定の改行位置だけにする（各行の途中では折り返さない） */
   .intro-lines, .intro-lines p { white-space: nowrap; }
   .mascot-card .intro-lines .mascot-tagline { font-size: clamp(14px, 4.6vw, 16px); }
-  .mascot-card .intro-lines .mascot-sub { font-size: clamp(12px, 4vw, 14px); letter-spacing: -0.01em; }
+  .mascot-card .intro-lines .mascot-sub { font-size: clamp(12px, 4vw, 14px); letter-spacing: -0.01em; margin-top: 16px; }
   .about-text .intro-lines { font-size: clamp(13px, 4.35vw, 17px); letter-spacing: -0.01em; }
 }
 

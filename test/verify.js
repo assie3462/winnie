@@ -147,7 +147,7 @@ async function main() {
   r = await call(G, 'POST', '/api/qr/scan', { payload: gDigits, preview: true });
   check('自分の4桁コードは案内400', r.status === 400 && /自分のコード/.test(r.json.error));
   r = await call(G, 'POST', '/api/qr/scan', { payload: '0000', preview: true });
-  check('無い4桁コードは404＋確認案内', r.status === 404 && /コードを確認/.test(r.json.error));
+  check('無い4桁コードは404＋確認案内', r.status === 404 && /コードを確かめて/.test(r.json.error));
   const H = { deviceId: 'device-hhhh-0009', token: null };
   await call(H, 'POST', '/api/profile', {});
   let scanLast = 0;
@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab56');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab57');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -450,7 +450,7 @@ async function main() {
   check('画面: 切り替えた画面が見えているか確かめる',
     appSrc.includes('autoOpenVisible'));
   check('画面: 画面の版がサーバーと一致（旧キャッシュ誤検知なし）',
-    appSrc.includes('const APP_TAB = 56;'));
+    appSrc.includes('const APP_TAB = 57;'));
   check('画面: 入力途中・別チャット中でも止める条件が無い',
     !appSrc.includes('autoOpenBusy'));
   check('画面: 失敗したら次の確認で開き直す（pending再試行）',
@@ -502,9 +502,9 @@ async function main() {
   check('画面: 別画面なし・入力欄まわりに小さな波形と状態表示',
     !appSrc.includes('voice-orb') && !appSrc.includes('voice-panel')
     && appSrc.includes('voice-inline') && appSrc.includes('voice-wave')
-    && appSrc.includes('聞いています…'));
+    && appSrc.includes('聞いてるよ…'));
   check('画面: マイク許可なしの平易な案内',
-    appSrc.includes('マイクが使えません') && appSrc.includes('文字でも送れます'));
+    appSrc.includes('マイクが使えないよ') && appSrc.includes('文字でも送れるよ'));
 
   console.log('[音声：iPhone録音の受け付け＋通話っぽく]');
   const mp4Bytes = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypM4A '), Buffer.alloc(300, 3)]);
@@ -526,7 +526,7 @@ async function main() {
   check('AAC形式も受け付ける', r.status === 200 && !!r.json.id);
   r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
     audioBase64: Buffer.from('not-audio').toString('base64'), audioSeconds: 3 });
-  check('音声でないものは理由つき400', r.status === 400 && /形式/.test(r.json.error || ''));
+  check('音声でないものは理由つき400', r.status === 400 && /形/.test(r.json.error || ''));
   let segOk = 0;
   for (let i = 0; i < 12; i++) {
     r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
@@ -535,8 +535,8 @@ async function main() {
   }
   check('通話区切り: 1分に10区切りを超えても送れる', segOk === 12, 'ok=' + segOk);
   check('画面: 通話っぽく自動送信・自動再生・音声ボタン再押しで終了・ミュート/終了ボタンなし',
-    appSrc.includes('聞いています…（音声ボタンで終わります）')
-    && appSrc.includes('相手の声が流れています')
+    appSrc.includes('聞いてるよ…（音声ボタンで終わるよ）')
+    && appSrc.includes('相手の声が流れてるよ')
     && appSrc.includes("callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); })")
     && !appSrc.includes('voice-mute') && !appSrc.includes('voice-end')
     && appSrc.includes('audioBase64'));
@@ -546,12 +546,12 @@ async function main() {
     appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
   check('画面: 音声ボタンは送信ボタンの左・案内文はメッセージ、書いてね！・説明は短くチャット外・別画面なし',
     appSrc.indexOf('voice-call-btn') > 0
-    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">${type === \'thread\' ? \'送る\' : \'送信\'}')
-    && appSrc.includes("type === 'thread' ? 'メッセージを書いてください' : 'メッセージ、書いてね！'")
+    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送信')
+    && appSrc.includes('placeholder="メッセージ、書いてね！"')
     && appSrc.includes('音声ボタンで通話っぽく話せます。<br>話し終わると自動で届きます。')
-    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">${type === \'thread\' ? \'送る\' : \'送信\'}'));
+    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送信'));
   check('画面: 送れなかった理由と再送ボタン',
-    appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
+    appSrc.includes('送れなかったよ（') && appSrc.includes('もう一度送る'));
 
   console.log('[「お話しする」通知]');
   const T1 = { deviceId: 'device-talk-001', token: null };
@@ -613,7 +613,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v56'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v57'));
 
 console.log('[スマホ通知（Web Push）]');
   const P1 = { deviceId: 'device-push-001', token: null };
@@ -658,7 +658,7 @@ console.log('[スマホ通知（Web Push）]');
     && appSrc.includes("post('/api/push/subscribe'")
     && appSrc.includes("post('/api/push/test'"));
   check('画面: iPhoneはホーム画面追加が要る旨を平易に案内',
-    appSrc.includes('ホーム画面に追加したWinnie.から開くと通知が来ます'));
+    appSrc.includes('ホーム画面に追加したWinnie.から開くと通知が来るよ'));
   check('画面: 起動時に許可済み購読を登録し直す',
     appSrc.includes('appReady.then') && appSrc.includes('ensurePushSubscription'));
   check('SW: pushを受けて通知表示＋タップで開く',

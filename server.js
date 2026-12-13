@@ -292,15 +292,15 @@ function createApp(pool) {
   function pushText(type, actorLabel, refId, refName) {
     const who = `${actorLabel} さん`;
     switch (type) {
-      case 'exchange': return `${who}とつながりました。`;
-      case 'group_invite': return `${who}に「${refName || 'グループ'}」へ招待されました。`;
-      case 'group_join': return `${who}が「${refName || 'グループ'}」に入りました。`;
-      case 'rinrin_join': return `${who}がりんりんルームに入りました。`;
-      case 'message': return `${who}から新しいメッセージが届きました。`;
+      case 'exchange': return `${who}とつながったよ。`;
+      case 'group_invite': return `${who}に「${refName || 'グループ'}」へ招待されたよ。`;
+      case 'group_join': return `${who}が「${refName || 'グループ'}」に入ったよ。`;
+      case 'rinrin_join': return `${who}がりんりんルームに入ったよ。`;
+      case 'message': return `${who}から新しいメッセージが届いたよ。`;
       case 'talk': return refName && String(refId || '').startsWith('group:')
-        ? `${who}が「${refName}」でお話ししたいそうです。タップするとチャットが開きます。`
-        : `${who}がお話ししたいそうです。タップするとチャットが開きます。`;
-      default: return '新しいお知らせがあります。';
+        ? `${who}が「${refName}」でお話ししたいみたい。タップするとチャットが開くよ。`
+        : `${who}がお話ししたいみたい。タップするとチャットが開くよ。`;
+      default: return '新しいお知らせがあるよ。';
     }
   }
   async function sendPushToDevice(recipient, payload, urgent) {
@@ -447,7 +447,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab56' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab57' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -479,7 +479,7 @@ function createApp(pool) {
   }
   const requireDevice = h(async (req, res, next) => {
     const d = deviceOf(req);
-    if (!d) return res.status(400).json({ error: '端末の情報がありません。' });
+    if (!d) return res.status(400).json({ error: '端末の情報がないよ。' });
     req.deviceId = d;
     const existing = await getProfile(d);
     let issued = null;
@@ -488,10 +488,10 @@ function createApp(pool) {
       issued = await issueToken(d);
       req.profile = await getProfile(d);
     } else if (!existing.token_hash) {
-      return res.status(401).json({ error: 'この端末の情報は古い形式のため、そのままでは使えません。お手数ですが、はじめから登録し直してください。' });
+      return res.status(401).json({ error: 'この端末の情報は古い形だから、そのままでは使えないよ。ごめんね、はじめから登録し直してね。' });
     } else {
       if (!tokenMatches(req.header('x-device-token'), existing.token_hash)) {
-        return res.status(401).json({ error: '端末の確認ができませんでした。ページを読み直して、もう一度お試しください。', code: 'device_auth' });
+        return res.status(401).json({ error: '端末の確認ができなかったよ。ページを読み直して、もう一度試してね。', code: 'device_auth' });
       }
       req.profile = existing;
     }
@@ -601,7 +601,7 @@ function createApp(pool) {
   app.post('/api/push/subscribe', h(async (req, res) => {
     const sub = (req.body || {}).subscription;
     if (!validPushSubscription(sub)) {
-      return res.status(400).json({ error: '通知の登録ができませんでした。もう一度お試しください。' });
+      return res.status(400).json({ error: '通知の登録ができなかったよ。もう一度試してね。' });
     }
     const t = now();
     await q(`INSERT INTO ${T('push_subscriptions')} (endpoint, device_id, p256dh, auth, created_at, updated_at)
@@ -625,14 +625,14 @@ function createApp(pool) {
   const lastPushTestAt = new Map();
   app.post('/api/push/test', h(async (req, res) => {
     if (Date.now() - (lastPushTestAt.get(req.deviceId) || 0) < 30000) {
-      return res.status(429).json({ error: '少し待ってから、もう一度お試しください。' });
+      return res.status(429).json({ error: '少し待ってから、もう一度試してね。' });
     }
     lastPushTestAt.set(req.deviceId, Date.now());
     const sent = await sendPushToDevice(req.deviceId, {
-      title: 'Winnie.', body: '通知のテストです。届いていたら大丈夫です。',
+      title: 'Winnie.', body: '通知のテストだよ。届いてたら大丈夫だよ。',
       tag: 'winnie-test', ev: null, url: './',
     }, true);
-    if (!sent) return res.status(400).json({ error: '通知の登録がまだできていません。' });
+    if (!sent) return res.status(400).json({ error: '通知の登録がまだできてないよ。' });
     res.json({ ok: true, sent });
   }));
   app.post('/api/profile/token/reissue', h(async (req, res) => {
@@ -640,25 +640,25 @@ function createApp(pool) {
   }));
   app.post('/api/profile/name', h(async (req, res) => {
     const name = (req.body && req.body.name != null) ? cleanText(req.body.name) : null;
-    if (name && name.length > 24) return res.status(400).json({ error: '名前は24文字まででお願いします。' });
+    if (name && name.length > 24) return res.status(400).json({ error: '名前は24文字までにしてね。' });
     await q(`UPDATE ${T('profiles')} SET display_name = $1 WHERE device_id = $2`, [name || null, req.deviceId]);
     forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.post('/api/profile/icon', h(async (req, res) => {
     const dataUrl = req.body && req.body.dataUrl;
-    if (!dataUrl || typeof dataUrl !== 'string') return res.status(400).json({ error: '画像がありません。' });
+    if (!dataUrl || typeof dataUrl !== 'string') return res.status(400).json({ error: '画像がないよ。' });
     const m = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/);
-    if (!m) return res.status(400).json({ error: '画像の形式がちがいます。' });
+    if (!m) return res.status(400).json({ error: '画像の形がちがうよ。' });
     const buf = Buffer.from(m[2], 'base64');
-    if (buf.length > 4 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎます。' });
+    if (buf.length > 4 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎるよ。' });
     /* 申告された形式と中身が合っているか確認する（画像でないものの保存防止） */
     const kind = m[1] === 'jpg' ? 'jpeg' : m[1];
     const magicOk =
       (kind === 'png' && buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) ||
       (kind === 'jpeg' && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ||
       (kind === 'webp' && buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP');
-    if (!magicOk) return res.status(400).json({ error: '画像の形式がちがいます。別の画像でお試しください。' });
+    if (!magicOk) return res.status(400).json({ error: '画像の形がちがうよ。別の画像で試してね。' });
     const mime = 'image/' + kind;
     await q(`UPDATE ${T('profiles')} SET icon_data = $1, icon_mime = $2 WHERE device_id = $3`, [buf, mime, req.deviceId]);
     forgetProfile(req.deviceId);
@@ -694,41 +694,41 @@ function createApp(pool) {
     const normalLabel = p.display_name || p.anon_id;
     if (type === 'room') {
       const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [Number(id) || 0]);
-      if (!room || room.closed || Number(room.expires_at) < now()) return { ok: false, error: 'このルームは使えません。' };
+      if (!room || room.closed || Number(room.expires_at) < now()) return { ok: false, error: 'このルームは使えないよ。' };
       const mem = await one(`SELECT 1 AS x FROM ${T('room_members')} WHERE room_id = $1 AND device_id = $2`, [room.id, deviceId]);
-      if (!mem) return { ok: false, error: 'このルームには入れません。' };
+      if (!mem) return { ok: false, error: 'このルームには入れないよ。' };
       return { ok: true, label: normalLabel };
     }
     if (type === 'group') {
       const mem = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [Number(id) || 0, deviceId]);
-      if (!mem) return { ok: false, error: 'このグループには入れません。' };
+      if (!mem) return { ok: false, error: 'このグループには入れないよ。' };
       return { ok: true, label: normalLabel };
     }
     if (type === 'match') {
       const m = await one(`SELECT * FROM ${T('matches')} WHERE id = $1 AND active = 1`, [Number(id) || 0]);
-      if (!m || (m.device_a !== deviceId && m.device_b !== deviceId)) return { ok: false, error: 'お相手が見つかりません。' };
+      if (!m || (m.device_a !== deviceId && m.device_b !== deviceId)) return { ok: false, error: '相手が見つからないよ。' };
       const other = m.device_a === deviceId ? m.device_b : m.device_a;
-      if (await mutuallyBlocked(deviceId, other)) return { ok: false, error: 'お相手とお話しできません。' };
+      if (await mutuallyBlocked(deviceId, other)) return { ok: false, error: '相手とお話しできないよ。' };
       return { ok: true, label: p.runrun_id || p.anon_id };
     }
     if (type === 'ranran') {
       const acc = await one(`SELECT * FROM ${T('sns_accounts')} WHERE device_id = $1`, [deviceId]);
-      if (!acc) return { ok: false, error: 'SNSでログイン認証を完了された方のみご利用いただけます。' };
+      if (!acc) return { ok: false, error: 'SNSでログインした人だけ使えるよ。' };
       return { ok: true, label: p.anon_id };
     }
     if (type === 'pair') {
       const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
-      if (!other) return { ok: false, error: 'お相手が見つかりません。' };
-      if (!(await pairEstablished(deviceId, other.device_id))) return { ok: false, error: 'コードが一致した方とだけお話しできます。' };
-      if (await mutuallyBlocked(deviceId, other.device_id)) return { ok: false, error: 'お相手とお話しできません。' };
+      if (!other) return { ok: false, error: '相手が見つからないよ。' };
+      if (!(await pairEstablished(deviceId, other.device_id))) return { ok: false, error: 'コードが合った人とだけお話しできるよ。' };
+      if (await mutuallyBlocked(deviceId, other.device_id)) return { ok: false, error: '相手とお話しできないよ。' };
       return { ok: true, label: normalLabel, channelId: pairKey(p, other) };
     }
     if (type === 'thread') {
       const th = await one(`SELECT * FROM ${T('board_threads')} WHERE id = $1`, [Number(id) || 0]);
-      if (!th || Number(th.expires_at) < now()) return { ok: false, error: 'この書き込みは使えません。' };
+      if (!th || Number(th.expires_at) < now()) return { ok: false, error: 'この書き込みは使えないよ。' };
       return { ok: true, label: normalLabel };
     }
-    return { ok: false, error: '種類がちがいます。' };
+    return { ok: false, error: '種類がちがうよ。' };
   }
 
   /* ---------- メッセージ ---------- */
@@ -767,12 +767,12 @@ function createApp(pool) {
     const dm = b64.match(/^data:[^,]*;base64,(.*)$/s) || b64.match(/^data:,(.*)$/s);
     if (dm) b64 = dm[1];
     b64 = b64.replace(/\s+/g, '');
-    if (!b64) return { error: '音声が空でした。もう一度話してみてください。' };
-    if (b64.length > 2200000) return { error: '音声が大きすぎます。短く区切って話してください。' };
+    if (!b64) return { error: '音声が空だったよ。もう一度話してみてね。' };
+    if (b64.length > 2200000) return { error: '音声が大きすぎるよ。短く区切って話してね。' };
     let buf;
     try { buf = Buffer.from(b64, 'base64'); } catch { buf = Buffer.alloc(0); }
-    if (!buf.length) return { error: '音声が空でした。もう一度話してみてください。' };
-    if (buf.length > 1536 * 1024) return { error: '音声が大きすぎます。短く区切って話してください。' };
+    if (!buf.length) return { error: '音声が空だったよ。もう一度話してみてね。' };
+    if (buf.length > 1536 * 1024) return { error: '音声が大きすぎるよ。短く区切って話してね。' };
     const head = (n) => buf.toString('ascii', 0, n);
     let mime = null;
     if (buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) mime = 'audio/webm';
@@ -782,7 +782,7 @@ function createApp(pool) {
     else if (buf.length > 3 && head(3) === 'ID3') mime = 'audio/mpeg';
     else if (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) mime = 'audio/aac';
     else if (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) mime = 'audio/mpeg';
-    if (!mime) return { error: 'この音声の形式は送れませんでした。もう一度話してみてください。' };
+    if (!mime) return { error: 'この音声の形は送れなかったよ。もう一度話してみてね。' };
     return { buf, mime };
   }
   async function notifyNewMessage(type, id, profile) {
@@ -812,19 +812,19 @@ function createApp(pool) {
     if (audioRaw) {
       /* 音声は掲示板以外の全部のルーム（名無しさん掲示板だけ文字のみ） */
       if (!['room', 'group', 'match', 'pair', 'ranran'].includes(type)) {
-        return res.status(400).json({ error: '掲示板では音声は送れません。' });
+        return res.status(400).json({ error: '掲示板では音声は送れないよ。' });
       }
       audio = parseAudio(audioRaw);
       if (audio.error) return res.status(400).json({ error: audio.error });
       audioSeconds = Math.min(60, Math.max(1, Math.round(Number((req.body || {}).audioSeconds) || 1)));
     }
-    if (!audio && (!body || body.length > 1000)) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
-    if (body && body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
+    if (!audio && (!body || body.length > 1000)) return res.status(400).json({ error: '文章は1文字から1000文字までにしてね。' });
+    if (body && body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字までにしてね。' });
     const acc = await channelAccess(req.deviceId, type, id);
     if (!acc.ok) return res.status(403).json({ error: acc.error });
     /* 通話っぽい音声は短い区切りで何度も届くので、文字とは別に数えます（1分90区切りまで） */
     const rate = audio ? await rateOk(req.deviceId, 'voice_log', 90) : await rateOk(req.deviceId);
-    if (!rate) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
+    if (!rate) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってね。' });
     const row = await one(
       `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, audio_data, audio_mime, audio_seconds, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
@@ -837,16 +837,16 @@ function createApp(pool) {
   /* 音声の再生用：入れる場所の人だけ、消えていない・隠れていない音声だけ聞けます */
   app.get('/api/messages/:id/audio', h(async (req, res) => {
     const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [Number(req.params.id) || 0]);
-    if (!row || !row.audio_data || row.deleted || row.hidden) return res.status(404).json({ error: '音声が見つかりません。' });
+    if (!row || !row.audio_data || row.deleted || row.hidden) return res.status(404).json({ error: '音声が見つからないよ。' });
     let canSee = row.sender === req.deviceId;
     if (!canSee && row.channel_type === 'pair') {
       canSee = String(row.channel_id).split(':').includes(req.profile.public_id);
     } else if (!canSee) {
       canSee = (await channelAccess(req.deviceId, row.channel_type, row.channel_id)).ok;
     }
-    if (!canSee) return res.status(403).json({ error: 'この音声は聞けません。' });
+    if (!canSee) return res.status(403).json({ error: 'この音声は聞けないよ。' });
     if (row.sender !== req.deviceId && await isBlockedBy(req.deviceId, row.sender)) {
-      return res.status(403).json({ error: 'この音声は聞けません。' });
+      return res.status(403).json({ error: 'この音声は聞けないよ。' });
     }
     res.set('Cache-Control', 'private, no-store');
     res.type(row.audio_mime || 'audio/webm').send(Buffer.from(row.audio_data));
@@ -861,14 +861,14 @@ function createApp(pool) {
     const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
     if (!['pair', 'group', 'room', 'match'].includes(type)) {
       return res.status(400).json({ error: type === 'thread'
-        ? '掲示板では「お話しする」は使えません。' : '種類がちがいます。' });
+        ? '掲示板では「お話しする」は使えないよ。' : '種類がちがうよ。' });
     }
     const acc = await channelAccess(req.deviceId, type, id);
     if (!acc.ok) return res.status(403).json({ error: acc.error });
     let recipients = [], refId = null, refName = null;
     if (type === 'pair') {
       const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
-      if (!other) return res.status(404).json({ error: 'お相手が見つかりません。' });
+      if (!other) return res.status(404).json({ error: '相手が見つからないよ。' });
       recipients = [other.device_id];
       refId = `pair:${req.profile.public_id}`;
     } else if (type === 'group') {
@@ -883,27 +883,27 @@ function createApp(pool) {
       refId = `room:${id}`; refName = room ? room.code : null;
     } else if (type === 'match') {
       const m = await one(`SELECT * FROM ${T('matches')} WHERE id = $1 AND active = 1`, [Number(id) || 0]);
-      if (!m) return res.status(403).json({ error: 'お相手が見つかりません。' });
+      if (!m) return res.status(403).json({ error: '相手が見つからないよ。' });
       recipients = [m.device_a === req.deviceId ? m.device_b : m.device_a];
       refId = `match:${id}`;
     }
     recipients = [...new Set(recipients)].filter((d) => d && d !== req.deviceId);
     if (!recipients.length) {
-      return res.status(400).json({ error: 'お相手がまだいません。入ってきたら知らせられます。' });
+      return res.status(400).json({ error: '相手がまだいないよ。入ってきたら知らせられるよ。' });
     }
     /* ブロック関係の相手には知らせない（全員ブロック関係なら送れないと伝える） */
     const reachable = [];
     for (const d of recipients) {
       if (!(await mutuallyBlocked(req.deviceId, d))) reachable.push(d);
     }
-    if (!reachable.length) return res.status(403).json({ error: 'お相手とお話しできません。' });
+    if (!reachable.length) return res.status(403).json({ error: '相手とお話しできないよ。' });
     /* 連打防止：同じ場所へは30秒に1回まで */
     const recent = await one(
       `SELECT 1 AS x FROM ${T('events')} WHERE type = 'talk' AND actor_device = $1
          AND ref_id = $2 AND created_at > $3`,
       [req.deviceId, refId, now() - 30000]);
     if (recent) {
-      return res.status(429).json({ error: '少し前に知らせました。少し待ってから、もう一度押してください。' });
+      return res.status(429).json({ error: '少し前に知らせたよ。少し待ってから、もう一度押してね。' });
     }
     for (const d of reachable) await notify(d, 'talk', req.profile, refId, refName);
     res.json({ ok: true, notified: reachable.length });
@@ -911,7 +911,7 @@ function createApp(pool) {
   app.post('/api/messages/delete', h(async (req, res) => {
     const id = Number((req.body || {}).messageId);
     const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]);
-    if (!row || row.sender !== req.deviceId) return res.status(403).json({ error: '自分の投稿だけ消せます。' });
+    if (!row || row.sender !== req.deviceId) return res.status(403).json({ error: '自分の投稿だけ消せるよ。' });
     await q(`UPDATE ${T('messages')} SET deleted = 1, body = NULL, audio_data = NULL WHERE id = $1`, [id]);
     res.json({ ok: true });
   }));
@@ -919,8 +919,8 @@ function createApp(pool) {
   app.post('/api/report', h(async (req, res) => {
     const id = Number((req.body || {}).messageId);
     const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]);
-    if (!row) return res.status(404).json({ error: '投稿が見つかりません。' });
-    if (row.sender === req.deviceId) return res.status(400).json({ error: '自分の投稿は通報できません。' });
+    if (!row) return res.status(404).json({ error: '投稿が見つからないよ。' });
+    if (row.sender === req.deviceId) return res.status(400).json({ error: '自分の投稿は通報できないよ。' });
     /* 入れない場所の投稿は通報できない（部外者が番号を当てて消してしまう防止） */
     let canSee = false;
     if (row.channel_type === 'pair') {
@@ -928,7 +928,7 @@ function createApp(pool) {
     } else {
       canSee = (await channelAccess(req.deviceId, row.channel_type, row.channel_id)).ok;
     }
-    if (!canSee) return res.status(403).json({ error: 'この投稿は通報できません。' });
+    if (!canSee) return res.status(403).json({ error: 'この投稿は通報できないよ。' });
     await q(`INSERT INTO ${T('reports')} (message_id, reporter, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (message_id, reporter) DO NOTHING`, [id, req.deviceId, now()]);
     const cnt = (await one(`SELECT COUNT(*)::int AS c FROM ${T('reports')} WHERE message_id = $1`, [id])).c;
@@ -938,7 +938,7 @@ function createApp(pool) {
 
   app.post('/api/block', h(async (req, res) => {
     const target = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [String((req.body || {}).publicId || '')]);
-    if (!target || target.device_id === req.deviceId) return res.status(400).json({ error: 'お相手が見つかりません。' });
+    if (!target || target.device_id === req.deviceId) return res.status(400).json({ error: '相手が見つからないよ。' });
     await q(`INSERT INTO ${T('blocks')} (device_id, blocked_public, blocked_device, created_at) VALUES ($1,$2,$3,$4)
              ON CONFLICT (device_id, blocked_public) DO NOTHING`,
       [req.deviceId, target.public_id, target.device_id, now()]);
@@ -956,7 +956,7 @@ function createApp(pool) {
   /* ---------- りんりんルーム ---------- */
   app.post('/api/rinrin/create', h(async (req, res) => {
     if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
-      return res.status(429).json({ error: '作りすぎです。少し待ってからもう一度お試しください。' });
+      return res.status(429).json({ error: '作りすぎだよ。少し待ってからもう一度試してね。' });
     }
     const code = randomCode(), t = now();
     const row = await one(`INSERT INTO ${T('rooms')} (code, creator, created_at, expires_at) VALUES ($1,$2,$3,$4) RETURNING id`,
@@ -967,7 +967,7 @@ function createApp(pool) {
   app.post('/api/rinrin/join', h(async (req, res) => {
     /* コードの総当たり対策：入室の試行は1分間に10回まで */
     if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
-      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+      return res.status(429).json({ error: '試しすぎだよ。少し待ってからもう一度試してね。' });
     }
     const code = String((req.body || {}).code || '').trim().toUpperCase().slice(0, 64);
     /* 同時に2人が入って3人部屋にならないよう、ルーム行を固定してから数える */
@@ -995,8 +995,8 @@ function createApp(pool) {
       try { await client.query('ROLLBACK'); } catch {}
       throw e;
     } finally { client.release(); }
-    if (!room || room.closed || Number(room.expires_at) < now()) return res.status(404).json({ error: 'ルームが見つかりません。' });
-    if (full) return res.status(403).json({ error: 'このルームは1対1専用です。もう満員です。' });
+    if (!room || room.closed || Number(room.expires_at) < now()) return res.status(404).json({ error: 'ルームが見つからないよ。' });
+    if (full) return res.status(403).json({ error: 'このルームは1対1専用だよ。もう満員だよ。' });
     if (joined) {
       const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [room.id]);
       for (const m of mems) await notify(m.device_id, 'rinrin_join', req.profile, room.id, room.code);
@@ -1006,9 +1006,9 @@ function createApp(pool) {
   app.post('/api/rinrin/leave', h(async (req, res) => {
     const roomId = Number((req.body || {}).roomId);
     const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [roomId || 0]);
-    if (!room) return res.status(404).json({ error: 'ルームが見つかりません。' });
+    if (!room) return res.status(404).json({ error: 'ルームが見つからないよ。' });
     if (room.creator === req.deviceId) {
-      return res.status(400).json({ error: '作った方は「ルームを閉じる」を使ってください。' });
+      return res.status(400).json({ error: '作った人は「ルームを閉じる」を使ってね。' });
     }
     await q(`DELETE FROM ${T('room_members')} WHERE room_id = $1 AND device_id = $2`, [roomId, req.deviceId]);
     res.json({ ok: true });
@@ -1016,7 +1016,7 @@ function createApp(pool) {
   app.post('/api/rinrin/close', h(async (req, res) => {
     const roomId = Number((req.body || {}).roomId);
     const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [roomId || 0]);
-    if (!room || room.creator !== req.deviceId) return res.status(403).json({ error: '作った方だけが閉じられます。' });
+    if (!room || room.creator !== req.deviceId) return res.status(403).json({ error: '作った人だけが閉じられるよ。' });
     await q(`DELETE FROM ${T('messages')} WHERE channel_type='room' AND channel_id=$1`, [String(roomId)]);
     await q(`DELETE FROM ${T('room_members')} WHERE room_id = $1`, [roomId]);
     await q(`DELETE FROM ${T('rooms')} WHERE id = $1`, [roomId]);
@@ -1064,7 +1064,7 @@ function createApp(pool) {
   app.post('/api/qr/scan', h(async (req, res) => {
     /* 4桁コードの総当たり対策：読み取り試行は1分間に10回まで（送信制限とは別枠） */
     if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
-      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+      return res.status(429).json({ error: '試しすぎだよ。少し待ってからもう一度試してね。' });
     }
     let payload = String((req.body || {}).payload || '').trim().slice(0, 300);
     if (payload.startsWith('WINNIE:')) payload = payload.slice('WINNIE:'.length).trim();
@@ -1075,11 +1075,11 @@ function createApp(pool) {
       const digits = extractFourDigitCode(payload);
       if (digits) target = await findByFourDigitCode(digits);
     }
-    if (!target) return res.status(404).json({ error: '相手が見つかりませんでした。コードを確認してください。' });
+    if (!target) return res.status(404).json({ error: '相手が見つからなかったよ。コードを確かめてね。' });
     if (target.device_id === req.deviceId) {
-      return res.status(400).json({ error: '自分のコードです。お相手のコードを入れてください。' });
+      return res.status(400).json({ error: '自分のコードだよ。相手のコードを入れてね。' });
     }
-    if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手と交換できません。' });
+    if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: '相手と交換できないよ。' });
     const partner = { publicId: target.public_id, label: target.display_name || target.anon_id };
     /* preview のときは相手の確認だけ（交換はまだ成立させない）。選択画面を出す前の検証用。 */
     if ((req.body || {}).preview) {
@@ -1141,10 +1141,10 @@ function createApp(pool) {
   }
   app.post('/api/groups/create', h(async (req, res) => {
     if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
-      return res.status(429).json({ error: '作りすぎです。少し待ってからもう一度お試しください。' });
+      return res.status(429).json({ error: '作りすぎだよ。少し待ってからもう一度試してね。' });
     }
     const name = cleanText((req.body || {}).name);
-    if (!name || name.length > 40) return res.status(400).json({ error: 'グループ名は40文字まででお願いします。' });
+    if (!name || name.length > 40) return res.status(400).json({ error: 'グループ名は40文字までにしてね。' });
     let row = null, code = null;
     for (let i = 0; i < 20 && !row; i++) {
       code = randomCode();
@@ -1153,19 +1153,19 @@ function createApp(pool) {
           [name, req.deviceId, now(), code]);
       } catch (e) { if (e.code !== '23505') throw e; }
     }
-    if (!row) return res.status(500).json({ error: 'グループを作れませんでした。もう一度お試しください。' });
+    if (!row) return res.status(500).json({ error: 'グループを作れなかったよ。もう一度試してね。' });
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)`, [row.id, req.deviceId]);
     res.json({ groupId: row.id, name, code });
   }));
   app.post('/api/groups/join', h(async (req, res) => {
     /* コードの総当たり対策：入室の試行は1分間に10回まで */
     if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
-      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+      return res.status(429).json({ error: '試しすぎだよ。少し待ってからもう一度試してね。' });
     }
     const code = String((req.body || {}).code || '').trim().toUpperCase().slice(0, 64);
-    if (!code) return res.status(400).json({ error: 'コードを入れてください。' });
+    if (!code) return res.status(400).json({ error: 'コードを入れてね。' });
     const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE join_code = $1`, [code]);
-    if (!g) return res.status(404).json({ error: 'コードが一致するグループがありません。コードを確かめてください。' });
+    if (!g) return res.status(404).json({ error: 'コードが合うグループがないよ。コードを確かめてね。' });
     /* ブロック関係にあるメンバーがいるグループにはコードでも入れない */
     const blockedWithMember = await one(
       `SELECT 1 AS x FROM ${T('group_members')} gm
@@ -1174,7 +1174,7 @@ function createApp(pool) {
        LEFT JOIN ${T('blocks')} b2 ON b2.device_id = gm.device_id AND b2.blocked_device = $2
        WHERE gm.group_id = $1 AND gm.device_id <> $2 AND (b1.device_id IS NOT NULL OR b2.device_id IS NOT NULL)
        LIMIT 1`, [g.id, req.deviceId]);
-    if (blockedWithMember) return res.status(403).json({ error: 'このグループには入れません。' });
+    if (blockedWithMember) return res.status(403).json({ error: 'このグループには入れないよ。' });
     const alreadyMember = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [g.id, req.deviceId]);
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [g.id, req.deviceId]);
@@ -1192,13 +1192,13 @@ function createApp(pool) {
   app.post('/api/groups/invite', h(async (req, res) => {
     const gid = Number((req.body || {}).groupId);
     const mem = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [gid || 0, req.deviceId]);
-    if (!mem) return res.status(403).json({ error: 'グループのメンバーだけが招待できます。' });
+    if (!mem) return res.status(403).json({ error: 'グループのメンバーだけが招待できるよ。' });
     const target = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [String((req.body || {}).publicId || '')]);
-    if (!target) return res.status(404).json({ error: 'お相手が見つかりません。' });
+    if (!target) return res.status(404).json({ error: '相手が見つからないよ。' });
     if (!(await pairEstablished(req.deviceId, target.device_id))) {
-      return res.status(403).json({ error: 'コードが一致した方だけを招待できます。' });
+      return res.status(403).json({ error: 'コードが合った人だけを招待できるよ。' });
     }
-    if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手を招待できません。' });
+    if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: '相手を招待できないよ。' });
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [gid, target.device_id]);
     /* 招待は意図した操作なので、既にメンバーでも知らせる。
@@ -1383,8 +1383,8 @@ function createApp(pool) {
   app.post('/api/ranran/login', h(async (req, res) => {
     const provider = String((req.body || {}).provider || '');
     const externalId = String((req.body || {}).externalId || '').trim();
-    if (!PROVIDERS.includes(provider)) return res.status(400).json({ error: 'ログイン方法を選んでください。' });
-    if (!externalId || externalId.length > 200) return res.status(400).json({ error: 'IDを入れてください。' });
+    if (!PROVIDERS.includes(provider)) return res.status(400).json({ error: 'ログイン方法を選んでね。' });
+    if (!externalId || externalId.length > 200) return res.status(400).json({ error: 'IDを入れてね。' });
     await q(`INSERT INTO ${T('sns_accounts')} (device_id, provider, ext_hash, created_at) VALUES ($1,$2,$3,$4)
              ON CONFLICT (device_id) DO UPDATE SET provider = EXCLUDED.provider, ext_hash = EXCLUDED.ext_hash`,
       [req.deviceId, provider, sha256(`${provider}:${externalId}`), now()]);
@@ -1421,9 +1421,9 @@ function createApp(pool) {
   app.post('/api/board/threads', h(async (req, res) => {
     const category = String((req.body || {}).category || '');
     const title = cleanText((req.body || {}).title);
-    if (!CATEGORIES.includes(category)) return res.status(400).json({ error: '種類を選んでください。' });
-    if (!title || title.length > 100) return res.status(400).json({ error: 'タイトルは100文字まででお願いします。' });
-    if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
+    if (!CATEGORIES.includes(category)) return res.status(400).json({ error: '種類を選んでね。' });
+    if (!title || title.length > 100) return res.status(400).json({ error: 'タイトルは100文字までにしてね。' });
+    if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってね。' });
     const t = now();
     const row = await one(
       `INSERT INTO ${T('board_threads')} (category, title, creator, creator_label, created_at, expires_at)
@@ -1454,34 +1454,34 @@ function createApp(pool) {
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>Winnie. 管理者ログイン</title><link rel="stylesheet" href="/admin-style.css"></head><body>' +
       '<h1>Winnie. 管理者ログイン</h1>' + (error ? '<p>' + error + '</p>' : '') +
-      '<form method="POST" action="/admin/login"><p>パスワードを入れてください。</p>' +
+      '<form method="POST" action="/admin/login"><p>パスワードを入れてね。</p>' +
       '<input type="password" name="password" autocomplete="current-password">' +
-      '<button type="submit">ログインする</button></form></body></html>';
+      '<button type="submit">ログイン</button></form></body></html>';
   }
   const ADMIN_PAGE_HTML = '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<title>Winnie. 通報の確認</title><link rel="stylesheet" href="/admin-style.css"></head><body>' +
     '<h1>通報された投稿の確認</h1>' +
-    '<p>通報が集まった投稿と、自動で表示を止めた投稿の一覧です。「戻す」を押すと表示に戻ります（通報の記録も消えます）。「消す」を押すと投稿を削除します。</p>' +
-    '<form method="POST" action="/admin/logout"><button type="submit">ログアウトする</button></form>' +
-    '<div id="list">読み込んでいます…</div><script src="/admin-app.js"></' + 'script></body></html>';
+    '<p>通報が集まった投稿と、自動で表示を止めた投稿の一覧だよ。「戻す」を押すと表示に戻るよ（通報の記録も消えるよ）。「消す」を押すと投稿を消すよ。</p>' +
+    '<form method="POST" action="/admin/logout"><button type="submit">ログアウト</button></form>' +
+    '<div id="list">読み込んでるよ…</div><script src="/admin-app.js"></' + 'script></body></html>';
   const ADMIN_JS =
     'function el(tag, cls, text){ var e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e; }' +
-    'async function call(path, id){ var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messageId:id})}); if(!r.ok){ alert("うまくいきませんでした。"); return; } load(); }' +
+    'async function call(path, id){ var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messageId:id})}); if(!r.ok){ alert("うまくいかなかったよ。"); return; } load(); }' +
     'async function load(){ var r=await fetch("/admin/api/reports");' +
-    ' if(!r.ok){ document.getElementById("list").textContent="読み込めませんでした。"; return; }' +
+    ' if(!r.ok){ document.getElementById("list").textContent="読み込めなかったよ。"; return; }' +
     ' var data=await r.json(); var box=document.getElementById("list"); box.innerHTML="";' +
-    ' if(!data.messages.length){ box.textContent="通報された投稿はありません。"; return; }' +
+    ' if(!data.messages.length){ box.textContent="通報された投稿はないよ。"; return; }' +
     ' data.messages.forEach(function(m){ var d=el("div","item"); var meta=el("div","meta");' +
     '  meta.appendChild(el("span","tag","通報 " + m.reportCount + " 人"));' +
-    '  if(m.hidden) meta.appendChild(el("span","tag","表示を止めています"));' +
+    '  if(m.hidden) meta.appendChild(el("span","tag","表示を止めてるよ"));' +
     '  if(m.deleted) meta.appendChild(el("span","tag","削除済み"));' +
     '  meta.appendChild(document.createTextNode(m.senderLabel + " ・ " + m.channelType + " ・ " + new Date(m.createdAt).toLocaleString("ja-JP")));' +
-    '  d.appendChild(meta); d.appendChild(el("div","body", m.body == null ? "（本文は残っていません）" : m.body));' +
+    '  d.appendChild(meta); d.appendChild(el("div","body", m.body == null ? "（本文は残ってないよ）" : m.body));' +
     '  var restore=document.createElement("button"); restore.textContent="戻す";' +
-    '  restore.addEventListener("click", function(){ if(confirm("この投稿を表示に戻しますか？")) call("/admin/api/restore", m.id); });' +
+    '  restore.addEventListener("click", function(){ if(confirm("この投稿を表示に戻す？")) call("/admin/api/restore", m.id); });' +
     '  var del=document.createElement("button"); del.textContent="消す";' +
-    '  del.addEventListener("click", function(){ if(confirm("この投稿を消しますか？")) call("/admin/api/delete", m.id); });' +
+    '  del.addEventListener("click", function(){ if(confirm("この投稿を消す？")) call("/admin/api/delete", m.id); });' +
     '  d.appendChild(restore); d.appendChild(del); box.appendChild(d); }); } load();';
   app.get('/admin-style.css', (req, res) => {
     if (!adminEnabled()) return res.status(404).end();
@@ -1518,13 +1518,13 @@ function createApp(pool) {
     if (!adminEnabled()) return res.status(404).end();
     const ip = req.ip || '';
     if (await adminLoginLocked(ip)) {
-      return res.status(429).type('html').send(adminLoginHtml('ログインの失敗が続いたため、しばらくログインできません。15分ほど待ってからお試しください。'));
+      return res.status(429).type('html').send(adminLoginHtml('ログインの失敗が続いたから、しばらくログインできないよ。15分くらい待ってから試してね。'));
     }
     const pw = req.body && typeof req.body.password === 'string' ? req.body.password : '';
     const a = Buffer.from(sha256(pw), 'hex'), b = Buffer.from(sha256(ADMIN_PASSWORD), 'hex');
     if (!crypto.timingSafeEqual(a, b)) {
       await adminLoginFailed(ip);
-      return res.status(401).type('html').send(adminLoginHtml('パスワードがちがいます。'));
+      return res.status(401).type('html').send(adminLoginHtml('パスワードがちがうよ。'));
     }
     await q(`DELETE FROM ${T('admin_login_fails')} WHERE ip = $1`, [ip]);
     res.set('Set-Cookie', `winnie_admin=${adminCookieValue()}${adminCookieAttrs(req, 7 * 24 * 60 * 60)}`);
@@ -1536,8 +1536,8 @@ function createApp(pool) {
     res.redirect('/admin');
   });
   app.get('/admin/api/reports', h(async (req, res) => {
-    if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えません。' });
-    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要です。' });
+    if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えないよ。' });
+    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要だよ。' });
     const counts = await q(
       `SELECT message_id, COUNT(*)::int AS c FROM ${T('reports')} GROUP BY message_id`);
     const countById = new Map(counts.map((r) => [r.message_id, r.c]));
@@ -1562,22 +1562,22 @@ function createApp(pool) {
     });
   }));
   app.post('/admin/api/restore', h(async (req, res) => {
-    if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えません。' });
-    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要です。' });
+    if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えないよ。' });
+    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要だよ。' });
     const id = Number((req.body || {}).messageId);
     if (!(await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]))) {
-      return res.status(404).json({ error: '投稿が見つかりません。' });
+      return res.status(404).json({ error: '投稿が見つからないよ。' });
     }
     await q(`UPDATE ${T('messages')} SET hidden = 0 WHERE id = $1`, [id]);
     await q(`DELETE FROM ${T('reports')} WHERE message_id = $1`, [id]);
     res.json({ ok: true });
   }));
   app.post('/admin/api/delete', h(async (req, res) => {
-    if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えません。' });
-    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要です。' });
+    if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えないよ。' });
+    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要だよ。' });
     const id = Number((req.body || {}).messageId);
     if (!(await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]))) {
-      return res.status(404).json({ error: '投稿が見つかりません。' });
+      return res.status(404).json({ error: '投稿が見つからないよ。' });
     }
     await q(`UPDATE ${T('messages')} SET deleted = 1, body = NULL WHERE id = $1`, [id]);
     await q(`DELETE FROM ${T('reports')} WHERE message_id = $1`, [id]);
@@ -1585,18 +1585,18 @@ function createApp(pool) {
   }));
 
   /* 知らないAPIはHTMLではなくJSONで返す（画面側が正しく案内できるように） */
-  app.use('/api', (req, res) => res.status(404).json({ error: '見つかりませんでした。' }));
+  app.use('/api', (req, res) => res.status(404).json({ error: '見つからなかったよ。' }));
 
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
     if (err && err.type === 'entity.parse.failed') {
-      return res.status(400).json({ error: '送られた内容を読み取れませんでした。' });
+      return res.status(400).json({ error: '送られた内容を読み取れなかったよ。' });
     }
     if (err && err.type === 'entity.too.large') {
-      return res.status(413).json({ error: '内容が大きすぎます。小さくしてお試しください。' });
+      return res.status(413).json({ error: '内容が大きすぎるよ。小さくして試してね。' });
     }
     console.error(err);
-    res.status(500).json({ error: 'うまくいきませんでした。少し待ってからお試しください。' });
+    res.status(500).json({ error: 'うまくいかなかったよ。少し待ってから試してね。' });
   });
 
   return { app, initSchema, cleanup };
