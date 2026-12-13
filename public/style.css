@@ -514,56 +514,34 @@ img, video { max-width: 100%; }
   .room-desc { font-size: 13.5px; }
 }
 
-/* 音声チャット（GPTの音声モード風：大きな丸ボタン＋波形） */
-.voice-panel.hidden { display: none; }
+/* 音声チャット（別画面なし：入力欄まわりに小さく表示） */
 .voice-call-btn {
   min-width: 56px; min-height: 52px; padding: 0 10px; border: none; border-radius: 999px; cursor: pointer;
   background: radial-gradient(circle at 32% 28%, #d8ffd2 0%, #7ed957 45%, #07b123 100%);
   color: #0c3a10; font-size: 15px; font-weight: bold; white-space: nowrap;
   box-shadow: 0 4px 14px rgba(7, 177, 35, 0.35); -webkit-tap-highlight-color: transparent;
 }
-.voice-call-btn.in-call { background: #e4572e; color: #fff; }
+.voice-call-btn.in-call { background: #e4572e; color: #fff; animation: voice-pulse 1.4s ease-in-out infinite; }
 .voice-call-btn.unsupported { opacity: 0.45; cursor: not-allowed; }
-.voice-panel {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  margin-top: 12px; padding: 14px 10px 12px;
-  border: 2px solid var(--line); border-radius: 24px;
-  background: rgba(10, 26, 18, 0.55);
-}
-.voice-orb {
-  width: 84px; height: 84px; min-width: 84px; min-height: 84px;
-  border: none; border-radius: 50%; cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(circle at 32% 28%, #d8ffd2 0%, #7ed957 42%, #07b123 78%, #057a18 100%);
-  box-shadow: 0 8px 26px rgba(7, 177, 35, 0.45), inset 0 -8px 18px rgba(0, 60, 10, 0.35);
-  transition: transform 0.15s ease, box-shadow 0.2s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.voice-orb:active { transform: scale(0.96); }
-.voice-orb.recording {
-  background: radial-gradient(circle at 32% 28%, #ffffff 0%, #b9f4ae 38%, #2ecc4f 75%, #07b123 100%);
-  box-shadow: 0 0 0 10px rgba(126, 217, 87, 0.22), 0 0 0 22px rgba(126, 217, 87, 0.10), 0 10px 30px rgba(7, 177, 35, 0.55);
-  animation: voice-pulse 1.4s ease-in-out infinite;
-}
-.voice-orb.ready { box-shadow: 0 0 0 8px rgba(255, 217, 201, 0.20), 0 8px 26px rgba(7, 177, 35, 0.45); }
-.voice-orb.unsupported { opacity: 0.45; cursor: not-allowed; }
 @keyframes voice-pulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.05); }
 }
-.voice-wave { display: flex; align-items: center; gap: 4px; height: 34px; }
+.voice-inline {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+  margin-top: 6px; min-height: 24px;
+}
+.voice-wave { display: flex; align-items: center; gap: 3px; height: 18px; }
+.voice-wave.hidden { display: none; }
 .voice-wave i {
-  display: block; width: 5px; height: 30px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.95);
+  display: block; width: 4px; height: 16px; border-radius: 999px;
+  background: #8be89b;
   transform-origin: center; transform: scaleY(0.18);
 }
-.voice-note { font-size: 13px; line-height: 1.5; text-align: center; opacity: 0.8; margin-top: 6px; }
-.voice-orb.speaking { box-shadow: 0 0 0 10px rgba(255, 217, 201, 0.30), 0 0 0 22px rgba(255, 217, 201, 0.14), 0 10px 30px rgba(7, 177, 35, 0.55); }
-.voice-hint { font-size: 13px; line-height: 1.5; text-align: center; opacity: 0.8; }
-.voice-status { font-size: 15px; line-height: 1.6; text-align: center; color: var(--ink); overflow-wrap: anywhere; }
-.voice-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.voice-actions.hidden { display: none; }
-.voice-actions .btn { min-height: 48px; }
+.voice-inline.speaking .voice-wave i { background: #ffd9c9; }
+.voice-status { font-size: 13px; line-height: 1.5; text-align: center; opacity: 0.85; overflow-wrap: anywhere; }
+.voice-retry { min-height: 44px; }
+.voice-retry.hidden { display: none; }
 .voice-msg { display: flex; align-items: center; gap: 10px; min-height: 48px; }
 .voice-play-btn {
   width: 48px; height: 48px; min-width: 48px; min-height: 48px;
@@ -582,5 +560,5 @@ img, video { max-width: 100%; }
 @keyframes voice-bar { from { transform: scaleY(0.45); } to { transform: scaleY(1.15); } }
 .voice-seconds { font-size: 14px; opacity: 0.85; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
-  .voice-orb.recording, .voice-bars.playing i { animation: none; }
+  .voice-call-btn.in-call, .voice-bars.playing i { animation: none; }
 }

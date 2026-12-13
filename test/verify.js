@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab48');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab49');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -487,8 +487,10 @@ async function main() {
   check('消した音声は聞けない404', r.status === 404);
   check('画面: 音声パネルは掲示板以外すべて（らんらん含む）',
     appSrc.includes("'room', 'group', 'match', 'pair', 'ranran'"));
-  check('画面: 大きな丸ボタン＋波形＋通話中表示（GPT音声モード風）',
-    appSrc.includes('voice-orb') && appSrc.includes('voice-wave') && appSrc.includes('通話中'));
+  check('画面: 別画面なし・入力欄まわりに小さな波形と状態表示',
+    !appSrc.includes('voice-orb') && !appSrc.includes('voice-panel')
+    && appSrc.includes('voice-inline') && appSrc.includes('voice-wave')
+    && appSrc.includes('聞いています…'));
   check('画面: マイク許可なしの平易な案内',
     appSrc.includes('マイクが使えません') && appSrc.includes('文字でも送れます'));
 
@@ -520,20 +522,21 @@ async function main() {
     if (r.status === 200) segOk++;
   }
   check('通話区切り: 1分に10区切りを超えても送れる', segOk === 12, 'ok=' + segOk);
-  check('画面: 通話モード（自動送信・自動再生・丸で終了・ミュート/終了ボタンなし）',
-    appSrc.includes('通話中… 話してください<br>（話し終わると自動で届きます）')
-    && appSrc.includes('相手の声が流れています') && appSrc.includes('丸を押すと終わります')
+  check('画面: 通話っぽく自動送信・自動再生・音声ボタン再押しで終了・ミュート/終了ボタンなし',
+    appSrc.includes('聞いています…（音声ボタンで終わります）')
+    && appSrc.includes('相手の声が流れています')
+    && appSrc.includes("callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); })")
     && !appSrc.includes('voice-mute') && !appSrc.includes('voice-end')
     && appSrc.includes('audioBase64'));
   check('画面: 送信後は吹き出しへ自動スクロール＋自動再生は初回以外',
     appSrc.includes('forceScroll = true') && appSrc.includes('const firstLoad = !hasLoaded'));
   check('画面: iPhoneで再生できるmp4を優先録音',
     appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
-  check('画面: 音声ボタンは送るボタンの左・説明は短くチャット外・大きな丸は通話中だけ',
+  check('画面: 音声ボタンは送るボタンの左・説明は短くチャット外・別画面なし',
     appSrc.indexOf('voice-call-btn') > 0
     && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送る')
     && appSrc.includes('音声ボタンで通話っぽく話せます')
-    && appSrc.includes('voice-panel hidden'));
+    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送る'));
   check('画面: 送れなかった理由と再送ボタン',
     appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
 
