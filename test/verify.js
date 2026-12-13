@@ -180,8 +180,17 @@ async function main() {
   check('アイコン登録（DB保存）', r.status === 200 && r.json.hasIcon === true);
   const iconRes = await fetch(base + r.json.iconUrl);
   check('アイコン配信', iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/png'));
+  check('アイコンURLは内容で版付け＋長期キャッシュ',
+    /\?v=[0-9a-f]{12}$/.test(iconRes.url) &&
+    (iconRes.headers.get('cache-control') || '').includes('immutable'));
   r = await call(A, 'DELETE', '/api/profile/icon');
   check('アイコン削除', r.status === 200 && r.json.hasIcon === false);
+  r = await call(A, 'POST', '/api/bootstrap', {});
+  check('bootstrapでプロフィール＋ブロック一覧を1回で取得',
+    r.status === 200 && !!r.json.profile && Array.isArray(r.json.blocks));
+  const qrRes = await fetch(base + '/api/qr.svg?data=WINNIE:test');
+  check('QR画像はキャッシュ可能', qrRes.status === 200 &&
+    (qrRes.headers.get('cache-control') || '').includes('max-age=604800'));
 
   console.log('[レート制限]');
   const F = { deviceId: 'device-ffff-0006', token: null };

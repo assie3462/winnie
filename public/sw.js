@@ -1,25 +1,26 @@
 /* Winnie. の Service Worker
- * HTML/CSS/JSはネットワーク優先で取得し、再読み込み1回で最新版を表示します。
- * 画像だけキャッシュ優先、チャットの内容（/api/）はキャッシュしません。
+ * スマホで速く開けるよう、版付きCSS/JS（?v=…）と画像はキャッシュ優先、
+ * HTMLは最新を優先しつつ、遅い回線では一定時間でキャッシュ表示に切り替えます。
+ * チャットの内容（/api/）はキャッシュしません（QR・アイコン画像は除く）。
  */
-const CACHE = 'winnie-shell-v25';
+const CACHE = 'winnie-shell-v26';
 const SHELL = [
-  './',
-  './index.html',
-  './style.css?v=20261213-tab25',
-  './app.js?v=20261213-tab25',
+  './style.css?v=20261213-tab26',
+  './app.js?v=20261213-tab26',
   './manifest.json',
-  './splash.jpg',
-  './icons/icon-192.png',
-  './icons/apple-touch-icon.png',
+  './splash-828.webp?v=26',
+  './icons/icon-192.webp?v=26',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'no-store' }))))
-      .then(() => self.skipWaiting())
-  );
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // 版付きファイルと画像はHTTPキャッシュを活かして軽く取り込む。
+    await cache.addAll(SHELL);
+    // HTMLだけは最新版を確実に取り込む。
+    try { await cache.add(new Request('./index.html', { cache: 'no-store' })); } catch {}
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
@@ -40,46 +41,39 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // APIは原則キャッシュしない。ただし中身が決まっているQR・アイコン画像は除く。
+  if (url.pathname.includes('/api/') &&
+      !url.pathname.endsWith('/api/qr.svg') && !url.pathname.includes('/api/icon/')) return;
 
-  const isAppShell =
-    e.request.mode === 'navigate' ||
-    /\.(?:html|css|js|json)$/.test(url.pathname);
-
-  if (isAppShell) {
-    // 画面とコードは常に最新版を優先。通信できない時だけキャッシュを使う。
+  const isHtml = e.request.mode === 'navigate' || /\.html$/.test(url.pathname);
+  if (isHtml) {
+    // 最新HTMLを優先。900ms待っても来なければキャッシュで先に表示し、
+    // 裏で取得した最新版を次回用に保存する（低速回線・起床待ち対策）。
     e.respondWith((async () => {
-      try {
-        const response = await fetch(e.request, { cache: 'no-store' });
-        if (response && response.status === 200) {
-          const cache = await caches.open(CACHE);
-          await cache.put(e.request, response.clone());
-        }
-        return response;
-      } catch (error) {
-        const cached = await caches.match(e.request);
-        if (cached) return cached;
-        if (e.request.mode === 'navigate') {
-          const shell = await caches.match('./index.html');
-          if (shell) return shell;
-        }
-        throw error;
-      }
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match('./index.html');
+      const network = fetch(e.request, { cache: 'no-store' }).then(async (res) => {
+        if (res && res.status === 200) await cache.put('./index.html', res.clone());
+        return res;
+      });
+      e.waitUntil(network.catch(() => {}));
+      if (!cached) return network;
+      const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 900));
+      const winner = await Promise.race([network.catch(() => null), timeout]);
+      return winner || cached;
     })());
     return;
   }
 
-  // 画像などはキャッシュ優先で速く表示し、裏で更新する。
-  e.respondWith(
-    caches.match(e.request).then((hit) => {
-      const fetchPromise = fetch(e.request).then((res) => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(e.request, copy));
-        }
-        return res;
-      }).catch(() => hit);
-      return hit || fetchPromise;
-    })
-  );
+  // 版付きCSS/JS・画像・QR読み取り部品はキャッシュ優先（裏で更新）。
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const hit = await cache.match(e.request);
+    const network = fetch(e.request).then(async (res) => {
+      if (res && res.status === 200) await cache.put(e.request, res.clone());
+      return res;
+    }).catch(() => hit);
+    return hit || network;
+  })());
 });

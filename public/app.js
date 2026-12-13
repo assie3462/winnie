@@ -47,7 +47,7 @@ setTimeout(() => hideSplash($('#splash')), 5000);
 window.addEventListener('load', () => {
   const registerSw = () => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js?v=8', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
         .then((registration) => registration.update())
         .catch(() => {});
     }
@@ -105,14 +105,14 @@ function showView(v) {
 }
 
 /* ---------- プロフィール ---------- */
-const DEFAULT_ICON = 'icons/icon-192.png';
+const DEFAULT_ICON = 'icons/icon-192.webp?v=26';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
 }
 function renderProfile() {
   $('#myLabel').textContent = myProfile.label;
-  $('#myIcon').src = myProfile.iconUrl ? myProfile.iconUrl + '&t=' + Date.now() : DEFAULT_ICON;
+  $('#myIcon').src = myProfile.iconUrl || DEFAULT_ICON;
   $('#nameInput').value = myProfile.displayName || '';
   $('#myQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE:' + myProfile.publicId);
 }
@@ -350,15 +350,13 @@ $('#choiceGroupCreate').addEventListener('click', async () => {
 });
 
 /* ---------- ブロック一覧 ---------- */
-async function loadBlocks() {
-  try {
-    const r = await api('/api/blocks');
+function renderBlocks(blocks) {
     const box = $('#blockBox');
-    if (!r.blocks.length) { box.classList.add('hidden'); return; }
+    if (!blocks.length) { box.classList.add('hidden'); return; }
     box.classList.remove('hidden');
     const ul = $('#blockList');
     ul.innerHTML = '';
-    r.blocks.forEach((b) => {
+    blocks.forEach((b) => {
       const li = document.createElement('li');
       li.textContent = b.label + ' ';
       const btn = document.createElement('button');
@@ -368,7 +366,9 @@ async function loadBlocks() {
       li.appendChild(btn);
       ul.appendChild(li);
     });
-  } catch {}
+}
+async function loadBlocks() {
+  try { renderBlocks((await api('/api/blocks')).blocks); } catch {}
 }
 
 /* ---------- ホームのルームカード ---------- */
@@ -933,6 +933,13 @@ function openThread(threadId, title) {
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
-  await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
+  try {
+    const r = await post('/api/bootstrap');
+    myProfile = r.profile;
+    renderProfile();
+    renderBlocks(r.blocks || []);
+  } catch {
+    await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
+  }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
 })();

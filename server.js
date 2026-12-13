@@ -8,6 +8,7 @@
  * - アイコン画像はファイルではなくデータベースに保存します（Render無料枠のディスクは揮発性のため）。
  */
 const express = require('express');
+const INLINE_ASSETS = require('./assets.js');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const QRCode = require('qrcode');
@@ -183,7 +184,9 @@ function createApp(pool) {
       label: p.display_name || p.anon_id,
       publicId: p.public_id,
       hasIcon: !!p.icon_data,
-      iconUrl: p.icon_data ? `/api/icon/${p.public_id}` : null,
+      iconUrl: p.icon_data
+        ? `/api/icon/${p.public_id}?v=${crypto.createHash('sha256').update(Buffer.from(p.icon_data)).digest('hex').slice(0, 12)}`
+        : null,
       runrunId: p.runrun_id,
     };
   }
@@ -287,6 +290,14 @@ function createApp(pool) {
     try { await pool.query('SELECT 1'); res.json({ ok: true }); }
     catch { res.status(503).json({ ok: false }); }
   }));
+  /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
+  app.get(Object.keys(INLINE_ASSETS), (req, res) => {
+    const asset = INLINE_ASSETS[req.path];
+    res.set('Cache-Control', req.query.v
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=604800, stale-while-revalidate=86400');
+    res.type(asset.type).send(asset.data);
+  });
   app.use(express.static(path.join(__dirname, 'public'), {
     setHeaders(res, filePath) {
       if (/\.html$/.test(filePath) || filePath.endsWith('sw.js')) {
@@ -341,6 +352,20 @@ function createApp(pool) {
 
   /* プロフィール */
   app.post('/api/profile', (req, res) => res.json(publicProfile(req.profile)));
+  async function blocksOf(deviceId) {
+    const rows = await q(
+      `SELECT b.blocked_public, p.display_name, p.anon_id
+         FROM ${T('blocks')} b LEFT JOIN ${T('profiles')} p ON p.public_id = b.blocked_public
+        WHERE b.device_id = $1`, [deviceId]);
+    return rows.map((r) => ({
+      publicId: r.blocked_public,
+      label: r.anon_id ? (r.display_name || r.anon_id) : '名無しさん',
+    }));
+  }
+  /* 起動時まとめ取得：プロフィール＋ブロック一覧を1回の通信で返す（スマホの読み込み短縮） */
+  app.post('/api/bootstrap', h(async (req, res) => {
+    res.json({ profile: publicProfile(req.profile), blocks: await blocksOf(req.deviceId) });
+  }));
   app.post('/api/profile/token/reissue', h(async (req, res) => {
     res.json({ ok: true, deviceToken: await issueToken(req.deviceId) });
   }));
@@ -368,6 +393,9 @@ function createApp(pool) {
   app.get('/api/icon/:publicId', h(async (req, res) => {
     const p = await one(`SELECT icon_data, icon_mime FROM ${T('profiles')} WHERE public_id = $1`, [req.params.publicId]);
     if (!p || !p.icon_data) return res.status(404).end();
+    res.set('Cache-Control', req.query.v
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=3600, stale-while-revalidate=86400');
     res.type(p.icon_mime || 'image/png').send(Buffer.from(p.icon_data));
   }));
 
@@ -375,6 +403,7 @@ function createApp(pool) {
     const data = String(req.query.data || '');
     if (!data || data.length > 300) return res.status(400).end();
     try {
+      res.set('Cache-Control', 'public, max-age=604800, immutable');
       res.type('image/svg+xml').send(await QRCode.toString(data, { type: 'svg', margin: 1, width: 260 }));
     } catch { res.status(500).end(); }
   }));
@@ -484,13 +513,7 @@ function createApp(pool) {
     res.json({ ok: true });
   }));
   app.get('/api/blocks', h(async (req, res) => {
-    const rows = await q(`SELECT blocked_public FROM ${T('blocks')} WHERE device_id = $1`, [req.deviceId]);
-    const out = [];
-    for (const r of rows) {
-      const p = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [r.blocked_public]);
-      out.push({ publicId: r.blocked_public, label: p ? (p.display_name || p.anon_id) : '名無しさん' });
-    }
-    res.json({ blocks: out });
+    res.json({ blocks: await blocksOf(req.deviceId) });
   }));
   app.post('/api/unblock', h(async (req, res) => {
     await q(`DELETE FROM ${T('blocks')} WHERE device_id = $1 AND blocked_public = $2`,
