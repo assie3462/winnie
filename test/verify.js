@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab44');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab45');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -487,10 +487,45 @@ async function main() {
   check('消した音声は聞けない404', r.status === 404);
   check('画面: 音声パネルは掲示板以外すべて（らんらん含む）',
     appSrc.includes("'room', 'group', 'match', 'pair', 'ranran'"));
-  check('画面: 大きな丸ボタン＋波形＋聞いています表示（GPT音声モード風）',
-    appSrc.includes('voice-orb') && appSrc.includes('voice-wave') && appSrc.includes('聞いています'));
+  check('画面: 大きな丸ボタン＋波形＋通話中表示（GPT音声モード風）',
+    appSrc.includes('voice-orb') && appSrc.includes('voice-wave') && appSrc.includes('通話中'));
   check('画面: マイク許可なしの平易な案内',
     appSrc.includes('マイクが使えません') && appSrc.includes('文字でも送れます'));
+
+  console.log('[音声：iPhone録音の受け付け＋通話っぽく]');
+  const mp4Bytes = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypM4A '), Buffer.alloc(300, 3)]);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioDataUrl: 'data:application/octet-stream;base64,' + mp4Bytes.toString('base64'), audioSeconds: 4 });
+  check('iPhone想定: 申告形式がoctet-streamでも中身で受け付ける', r.status === 200 && !!r.json.id, JSON.stringify(r.json));
+  const mp4Id = r.json.id;
+  r = await call(V2, 'GET', `/api/messages/${mp4Id}/audio`);
+  check('iPhone想定: mp4として再生できる', r.status === 200 && (r.headers.get('content-type') || '').includes('audio/mp4'));
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioDataUrl: 'data:;base64,' + mp4Bytes.toString('base64'), audioSeconds: 4 });
+  check('iPhone想定: 形式が空のdata URLでも送れる', r.status === 200 && !!r.json.id);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioBase64: webmBytes.toString('base64'), audioMime: '', audioSeconds: 3, voiceCall: true });
+  check('通話区切り: base64＋形式なしでも送れる', r.status === 200 && !!r.json.id);
+  const aacBytes = Buffer.concat([Buffer.from([0xff, 0xf1, 0x50, 0x80]), Buffer.alloc(300, 5)]);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioBase64: aacBytes.toString('base64'), audioMime: 'audio/aac', audioSeconds: 3 });
+  check('AAC形式も受け付ける', r.status === 200 && !!r.json.id);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioBase64: Buffer.from('not-audio').toString('base64'), audioSeconds: 3 });
+  check('音声でないものは理由つき400', r.status === 400 && /形式/.test(r.json.error || ''));
+  let segOk = 0;
+  for (let i = 0; i < 12; i++) {
+    r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+      audioBase64: webmBytes.toString('base64'), audioSeconds: 2, voiceCall: true });
+    if (r.status === 200) segOk++;
+  }
+  check('通話区切り: 1分に10区切りを超えても送れる', segOk === 12, 'ok=' + segOk);
+  check('画面: 通話モード（自動送信・自動再生・ミュート・終了）',
+    appSrc.includes('通話中') && appSrc.includes('話し終わると自動で届きます')
+    && appSrc.includes('相手の声が流れています') && appSrc.includes('ミュート')
+    && appSrc.includes('voice-end') && appSrc.includes('audioBase64'));
+  check('画面: 送れなかった理由と再送ボタン',
+    appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {

@@ -548,6 +548,8 @@ img, video { max-width: 100%; }
   background: rgba(255, 255, 255, 0.95);
   transform-origin: center; transform: scaleY(0.18);
 }
+.voice-note { font-size: 13.5px; line-height: 1.6; text-align: center; opacity: 0.85; }
+.voice-orb.speaking { box-shadow: 0 0 0 10px rgba(255, 217, 201, 0.30), 0 0 0 22px rgba(255, 217, 201, 0.14), 0 10px 30px rgba(7, 177, 35, 0.55); }
 .voice-status { font-size: 15px; line-height: 1.6; text-align: center; color: var(--ink); overflow-wrap: anywhere; }
 .voice-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .voice-actions.hidden { display: none; }

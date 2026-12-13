@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 44; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 45; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -608,20 +608,22 @@ function createChat(container, type, id, title) {
       <button type="button" class="voice-orb" aria-label="音声で話す">
         <span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
       </button>
-      <div class="voice-status">押して話す</div>
+      <div class="voice-status">押して通話っぽく話す</div>
+      <div class="voice-note">話し終わると自動で届きます。相手の声も自動で流れます。</div>
       <div class="voice-actions hidden">
-        <button type="button" class="btn small voice-play">聞く</button>
-        <button type="button" class="btn small voice-send">音声を送る</button>
-        <button type="button" class="btn small voice-cancel">やり直す</button>
+        <button type="button" class="btn small voice-mute">ミュート</button>
+        <button type="button" class="btn small voice-retry hidden">もう一度送る</button>
+        <button type="button" class="btn small voice-end">終了</button>
       </div>
     </div>` : ''}
     <form class="chat-form">
       <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
       <button class="btn" type="submit">送る</button>
     </form>`;
-  if (voiceOk) setupVoicePanel(box, type, id, () => { lastSignature = ''; refresh(); });
+  let voicePanel = null;
   box.querySelector('.chat-title').textContent = title;
   container.appendChild(box);
+  if (voiceOk) voicePanel = setupVoicePanel(box, type, id, () => { lastSignature = ''; refresh(); });
   const input = box.querySelector('input');
   const messagesEl = box.querySelector('.messages');
 
@@ -639,6 +641,7 @@ function createChat(container, type, id, title) {
       lastSignature = signature;
       messagesEl.innerHTML = '';
       r.messages.forEach((m) => { const el = renderMessage(m, refresh, type); if (el) messagesEl.appendChild(el); });
+      if (voicePanel) voicePanel.onNewMessages(r.messages, firstLoad);
       // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
       if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
@@ -681,12 +684,16 @@ function createChat(container, type, id, title) {
     });
   });
   const poll = setInterval(refresh, 1500);
-  chats[key] = { poll, container, refresh };
+  chats[key] = { poll, container, refresh, voicePanel };
   refresh();
   return key;
 }
 function stopChat(key) {
-  if (chats[key]) { clearInterval(chats[key].poll); delete chats[key]; }
+  if (chats[key]) {
+    clearInterval(chats[key].poll);
+    if (chats[key].voicePanel) chats[key].voicePanel.endCall(true);
+    delete chats[key];
+  }
 }
 function stopAllChats() { Object.keys(chats).forEach(stopChat); }
 document.addEventListener('visibilitychange', () => {
@@ -694,9 +701,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 
-/* ---------- 音声チャット（GPTの音声モード風） ----------
- * 大きな丸いボタンを押して話し、もう一度押すと止まります。
- * 止めたら「聞く」で確かめて、「音声を送る」で相手に届きます（最大60秒）。 */
+/* ---------- 音声チャット（GPTの音声モード風・通話っぽく） ----------
+ * 大きな丸いボタンを押すと通話が始まり、話し終わると自動で届きます。
+ * 相手も通話中なら、届いた声が自動で流れます。 */
 let playingAudio = null; // { id, el, btn }
 function stopPlayingAudio() {
   if (!playingAudio) return;
@@ -733,140 +740,242 @@ async function togglePlayAudio(m, btn) {
     alert(e.message || '音声を聞けませんでした。');
   }
 }
-function setupVoicePanel(box, type, id, onSent) {
+async function blobToBase64(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+function setupVoicePanel(box, type, id, refreshChat) {
   const orb = box.querySelector('.voice-orb');
   const status = box.querySelector('.voice-status');
   const actions = box.querySelector('.voice-actions');
-  const playBtn = box.querySelector('.voice-play');
-  const sendBtn = box.querySelector('.voice-send');
-  const cancelBtn = box.querySelector('.voice-cancel');
+  const muteBtn = box.querySelector('.voice-mute');
+  const retryBtn = box.querySelector('.voice-retry');
+  const endBtn = box.querySelector('.voice-end');
   const bars = [...box.querySelectorAll('.voice-wave i')];
   const supported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  const seenAudio = new Set();
+  const playQueue = [];
+  let callActive = false, muted = false, playingCall = false;
+  let stream = null, recorder = null, chunks = [], segStart = 0;
+  let speechSeen = false, lastSpeechAt = 0, noiseFloor = 0.02, level = 0;
+  let audioCtx = null, raf = 0, vadTimer = null, refreshTimer = null;
+  let sendChain = Promise.resolve(), pendingRetry = null, discardNext = false;
+
+  const setBars = (lv) => {
+    bars.forEach((b, i) => {
+      const wave = 0.35 + 0.65 * Math.abs(Math.sin((i / bars.length) * Math.PI));
+      b.style.transform = `scaleY(${Math.max(0.15, Math.min(1, lv * wave + 0.12))})`;
+    });
+  };
+  setBars(0.18);
   if (!supported) {
     orb.disabled = true;
     orb.classList.add('unsupported');
     status.textContent = 'この端末では音声は使えません。文字で送ってください。';
-    return;
+    return { onNewMessages() {}, endCall() {} };
   }
-  let recorder = null, stream = null, chunks = [], startedAt = 0, timer = null;
-  let audioCtx = null, raf = 0, previewUrl = null, previewEl = null, recorded = null;
-  const setBars = (level) => {
-    bars.forEach((b, i) => {
-      const wave = 0.35 + 0.65 * Math.abs(Math.sin((i / bars.length) * Math.PI));
-      b.style.transform = `scaleY(${Math.max(0.15, Math.min(1, level * wave + 0.12))})`;
-    });
-  };
-  setBars(0.18);
-  function cleanupStream() {
-    cancelAnimationFrame(raf);
-    if (timer) clearInterval(timer);
-    timer = null;
-    if (stream) stream.getTracks().forEach((t) => t.stop());
-    stream = null;
-    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-    setBars(0.18);
+  function idleStatus() {
+    if (!callActive) return;
+    if (playingCall) status.textContent = '相手の声が流れています…';
+    else if (muted) status.textContent = 'ミュート中です。相手の声は聞こえます。';
+    else status.textContent = '通話中… 話してください（話し終わると自動で届きます）';
   }
-  function resetPreview() {
-    recorded = null;
-    if (previewEl) { previewEl.pause(); previewEl = null; }
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
-    actions.classList.add('hidden');
-    orb.classList.remove('recording', 'ready');
-    status.textContent = '押して話す';
+  function pickMime() {
+    const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const list = isIOS
+      ? ['audio/mp4', 'audio/aac', 'audio/webm']
+      : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+    return list.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } });
   }
-  async function startRecording() {
-    stopPlayingAudio();
-    resetPreview();
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      status.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
-      return;
+  function makeRecorder() {
+    const mime = pickMime();
+    const tries = [
+      mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined,
+      mime ? { mimeType: mime } : undefined,
+      undefined,
+    ];
+    for (const opts of tries) {
+      try { return new MediaRecorder(stream, opts); } catch {}
     }
-    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg']
-      .find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } });
+    return null;
+  }
+  async function sendSegment(seg, isRetry) {
     try {
-      recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
-    } catch {
-      cleanupStream();
-      status.textContent = 'この端末では音声は使えません。文字で送ってください。';
-      return;
+      const audioBase64 = await blobToBase64(seg.blob);
+      await post('/api/messages', {
+        type, id, audioBase64, audioMime: seg.blob.type || '', audioSeconds: seg.seconds, voiceCall: true,
+      });
+      pendingRetry = null;
+      retryBtn.classList.add('hidden');
+      refreshChat();
+      idleStatus();
+    } catch (e) {
+      if (!isRetry) {
+        await new Promise((r) => setTimeout(r, 1500));
+        return sendSegment(seg, true);
+      }
+      pendingRetry = seg;
+      retryBtn.classList.remove('hidden');
+      status.textContent = `送れませんでした（${e.message || '通信の調子が悪いようです'}）。「もう一度送る」を押してください。通話は続けられます。`;
     }
-    chunks = [];
+  }
+  function queueSegment(blob, seconds) {
+    if (!blob || blob.size < 600) return; // 無音・空っぽは送らない
+    const seg = { blob, seconds };
+    sendChain = sendChain.then(() => sendSegment(seg, false)).catch(() => {});
+  }
+  function startSegment() {
+    if (!callActive || !stream) return;
+    recorder = makeRecorder();
+    if (!recorder) { status.textContent = 'この端末では音声は使えません。文字で送ってください。'; endCall(); return; }
+    chunks = []; speechSeen = false; segStart = Date.now(); lastSpeechAt = segStart;
     recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size) chunks.push(e.data); });
     recorder.addEventListener('stop', () => {
-      const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-      cleanupStream();
-      orb.classList.remove('recording');
-      const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || mime || 'audio/webm' });
+      const seconds = Math.max(1, Math.round((Date.now() - segStart) / 1000));
+      const hadSpeech = speechSeen && !muted && !discardNext;
+      discardNext = false;
+      const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || '' });
       recorder = null;
-      if (!blob.size) { status.textContent = 'うまく録れませんでした。もう一度押して話してください。'; return; }
-      recorded = { blob, seconds };
-      previewUrl = URL.createObjectURL(blob);
-      orb.classList.add('ready');
-      status.textContent = `${seconds}秒 録れました。聞いて確かめるか、そのまま送れます。`;
-      actions.classList.remove('hidden');
+      if (hadSpeech) queueSegment(blob, seconds);
+      if (callActive) startSegment();
     });
-    /* 波形を声の大きさで動かす（GPT音声モード風） */
+    try { recorder.start(); } catch { /* 次の区切りで立て直す */ }
+  }
+  function vadTick() {
+    if (!callActive) return;
+    const now = Date.now();
+    const threshold = Math.max(0.045, noiseFloor * 2.6);
+    if (!muted && !playingCall && level > threshold) { speechSeen = true; lastSpeechAt = now; }
+    else if (level < noiseFloor) noiseFloor = Math.max(0.008, noiseFloor * 0.98 + level * 0.02);
+    if (!recorder || recorder.state !== 'recording') return;
+    const dur = now - segStart;
+    /* 話し終わり（約0.9秒の静けさ）で自動送信。長く話しても12秒ごとに届きます */
+    if (speechSeen && dur > 700 && now - lastSpeechAt > 900) recorder.stop();
+    else if (dur >= 12000) recorder.stop();
+    else if (!speechSeen && dur >= 6000) { discardNext = true; recorder.stop(); }
+  }
+  async function playNext() {
+    if (playingCall || !playQueue.length) return;
+    const m = playQueue.shift();
+    playingCall = true;
+    idleStatus();
+    orb.classList.add('speaking');
+    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // 反響防止
+    try {
+      const headers = { 'x-device-id': deviceId };
+      if (deviceToken) headers['x-device-token'] = deviceToken;
+      const res = await fetch(`/api/messages/${m.id}/audio`, { headers });
+      if (!res.ok) throw new Error('fetch');
+      const url = URL.createObjectURL(await res.blob());
+      const el = new Audio(url);
+      await new Promise((resolve, reject) => {
+        el.addEventListener('ended', resolve);
+        el.addEventListener('error', reject);
+        el.play().catch(reject);
+      });
+      URL.revokeObjectURL(url);
+    } catch {
+      status.textContent = '相手の声が届きました。下の▶ボタンで聞いてください。';
+    } finally {
+      playingCall = false;
+      orb.classList.remove('speaking');
+      if (stream && !muted) stream.getAudioTracks().forEach((t) => { t.enabled = true; });
+      if (callActive) idleStatus();
+      playNext();
+    }
+  }
+  function onNewMessages(messages, firstLoad) {
+    for (const m of messages) {
+      if (!m.audioSeconds || seenAudio.has(m.id)) continue;
+      seenAudio.add(m.id);
+      /* 通話中の相手の声だけ自動再生（開いた直後の過去分は鳴らさない） */
+      if (!firstLoad && !m.mine && callActive) { playQueue.push(m); playNext(); }
+    }
+  }
+  async function startCall() {
+    stopPlayingAudio();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch {
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch {
+        status.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
+        return;
+      }
+    }
+    callActive = true; muted = false;
+    muteBtn.textContent = 'ミュート';
+    actions.classList.remove('hidden');
+    orb.classList.add('recording');
+    idleStatus();
     try {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
+      analyser.fftSize = 512;
       audioCtx.createMediaStreamSource(stream).connect(analyser);
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
+        if (!callActive) return;
         analyser.getByteTimeDomainData(data);
         let sum = 0;
-        for (const v of data) sum += Math.abs(v - 128);
-        setBars(Math.min(1, (sum / data.length) / 28));
+        for (const v of data) { const d = (v - 128) / 128; sum += d * d; }
+        level = Math.sqrt(sum / data.length);
+        setBars(Math.min(1, level * 4));
         raf = requestAnimationFrame(tick);
       };
       tick();
-    } catch { orb.classList.add('recording'); }
-    startedAt = Date.now();
-    recorder.start(250);
-    orb.classList.add('recording');
-    status.textContent = '聞いています… 0秒（もう一度押すと止まります）';
-    timer = setInterval(() => {
-      const sec = Math.floor((Date.now() - startedAt) / 1000);
-      status.textContent = `聞いています… ${sec}秒（もう一度押すと止まります）`;
-      if (sec >= 60 && recorder && recorder.state === 'recording') recorder.stop();
-    }, 250);
+    } catch {}
+    vadTimer = setInterval(vadTick, 100);
+    refreshTimer = setInterval(refreshChat, 800); // 相手の声を早く受け取る
+    startSegment();
   }
-  orb.addEventListener('click', () => {
-    if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
-    startRecording();
+  function endCall(silent) {
+    if (!callActive && !stream) return;
+    const wasActive = callActive;
+    callActive = false;
+    if (vadTimer) clearInterval(vadTimer);
+    if (refreshTimer) clearInterval(refreshTimer);
+    vadTimer = refreshTimer = null;
+    cancelAnimationFrame(raf);
+    if (recorder && recorder.state === 'recording') {
+      try { recorder.stop(); } catch {} // 最後のひとことは送ってから終わる
+    }
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    playQueue.length = 0;
+    actions.classList.add('hidden');
+    orb.classList.remove('recording', 'speaking');
+    setBars(0.18);
+    if (wasActive && !silent) status.textContent = '通話を終わりました。押すとまた話せます。';
+    else if (!silent) status.textContent = '押して通話っぽく話す';
+  }
+  orb.addEventListener('click', () => { if (callActive) endCall(); else startCall(); });
+  endBtn.addEventListener('click', () => endCall());
+  muteBtn.addEventListener('click', () => {
+    muted = !muted;
+    muteBtn.textContent = muted ? 'ミュート解除' : 'ミュート';
+    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = !muted && !playingCall; });
+    if (muted) { discardNext = true; if (recorder && recorder.state === 'recording') recorder.stop(); }
+    idleStatus();
   });
-  playBtn.addEventListener('click', () => {
-    if (!previewUrl) return;
-    if (previewEl && !previewEl.paused) { previewEl.pause(); playBtn.textContent = '聞く'; return; }
-    previewEl = new Audio(previewUrl);
-    playBtn.textContent = '止める';
-    previewEl.addEventListener('ended', () => { playBtn.textContent = '聞く'; });
-    previewEl.play().catch(() => { playBtn.textContent = '聞く'; });
+  retryBtn.addEventListener('click', () => {
+    if (!pendingRetry) return;
+    const seg = pendingRetry; pendingRetry = null;
+    retryBtn.classList.add('hidden');
+    status.textContent = 'もう一度送っています…';
+    sendChain = sendChain.then(() => sendSegment(seg, false)).catch(() => {});
   });
-  cancelBtn.addEventListener('click', resetPreview);
-  sendBtn.addEventListener('click', async () => {
-    if (!recorded || sendBtn.disabled) return;
-    sendBtn.disabled = true;
-    status.textContent = '送っています…';
-    try {
-      const dataUrl = await new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(r.result);
-        r.onerror = reject;
-        r.readAsDataURL(recorded.blob);
-      });
-      await post('/api/messages', { type, id, audioDataUrl: dataUrl, audioSeconds: recorded.seconds });
-      resetPreview();
-      status.textContent = '音声を送りました。';
-      onSent();
-    } catch (e) {
-      status.textContent = e.message || '送れませんでした。もう一度お試しください。';
-    } finally { sendBtn.disabled = false; }
-  });
+  return { onNewMessages, endCall };
 }
-
 function renderMessage(m, refresh, type) {
   if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
   const d = document.createElement('div');

@@ -140,6 +140,11 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.scan_log (
   device_id TEXT NOT NULL,
   sent_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.voice_log (
+  device_id TEXT NOT NULL,
+  sent_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_voice_log ON ${SCHEMA}.voice_log(device_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_scan_log ON ${SCHEMA}.scan_log(device_id, sent_at);
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.events (
   id SERIAL PRIMARY KEY,
@@ -313,6 +318,7 @@ function createApp(pool) {
     const t = now();
     await q(`DELETE FROM ${T('send_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('scan_log')} WHERE sent_at < $1`, [t - 60000]);
+    await q(`DELETE FROM ${T('voice_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('events')} WHERE created_at < $1`, [t - 30 * DAY]);
     /* 探すのをやめた人の待ち行列は消す（閉じた画面の相手とつながってしまう防止） */
     await q(`DELETE FROM ${T('match_queue')} WHERE created_at < $1`, [t - 90000]);
@@ -357,7 +363,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab44' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab45' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -607,23 +613,31 @@ function createApp(pool) {
     }
     res.json({ messages: out });
   }));
-  /* 音声メッセージの形式確認（申告と中身が合っているか。最大60秒・1.5MBまで） */
-  function parseAudio(dataUrl) {
-    if (!dataUrl || typeof dataUrl !== 'string') return null;
-    const m = dataUrl.match(/^data:audio\/(webm|ogg|mp4|x-m4a|mpeg|wav|x-wav);codecs=[^;,]+;base64,(.+)$/)
-      || dataUrl.match(/^data:audio\/(webm|ogg|mp4|x-m4a|mpeg|wav|x-wav);base64,(.+)$/);
-    if (!m) return { error: '音声の形式がちがいます。' };
-    const buf = Buffer.from(m[2], 'base64');
-    if (!buf.length || buf.length > 1536 * 1024) return { error: '音声が大きすぎます。60秒以内でお願いします。' };
-    const kind = m[1];
-    const magicOk =
-      ((kind === 'webm') && buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) ||
-      ((kind === 'ogg') && buf.length > 4 && buf.toString('ascii', 0, 4) === 'OggS') ||
-      ((kind === 'mp4' || kind === 'x-m4a') && buf.length > 8 && buf.toString('ascii', 4, 8) === 'ftyp') ||
-      ((kind === 'mpeg') && buf.length > 3 && ((buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) || buf.toString('ascii', 0, 3) === 'ID3')) ||
-      ((kind === 'wav' || kind === 'x-wav') && buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE');
-    if (!magicOk) return { error: '音声の形式がちがいます。もう一度録ってみてください。' };
-    const mime = kind === 'x-m4a' ? 'audio/mp4' : kind === 'x-wav' ? 'audio/wav' : 'audio/' + kind;
+  /* 音声の形式確認（最大60秒・1.5MBまで）。
+     iPhone Safariは録音の申告形式が空や application/octet-stream になることがあり、
+     以前はそれで「送れなかった」になっていました。申告ではなく中身（先頭の印）で判定します。 */
+  function parseAudio(input) {
+    if (!input || typeof input !== 'string') return null;
+    let b64 = input.trim();
+    const dm = b64.match(/^data:[^,]*;base64,(.*)$/s) || b64.match(/^data:,(.*)$/s);
+    if (dm) b64 = dm[1];
+    b64 = b64.replace(/\s+/g, '');
+    if (!b64) return { error: '音声が空でした。もう一度話してみてください。' };
+    if (b64.length > 2200000) return { error: '音声が大きすぎます。短く区切って話してください。' };
+    let buf;
+    try { buf = Buffer.from(b64, 'base64'); } catch { buf = Buffer.alloc(0); }
+    if (!buf.length) return { error: '音声が空でした。もう一度話してみてください。' };
+    if (buf.length > 1536 * 1024) return { error: '音声が大きすぎます。短く区切って話してください。' };
+    const head = (n) => buf.toString('ascii', 0, n);
+    let mime = null;
+    if (buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) mime = 'audio/webm';
+    else if (buf.length > 4 && head(4) === 'OggS') mime = 'audio/ogg';
+    else if (buf.length > 8 && buf.toString('ascii', 4, 8) === 'ftyp') mime = 'audio/mp4';
+    else if (buf.length > 12 && head(4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE') mime = 'audio/wav';
+    else if (buf.length > 3 && head(3) === 'ID3') mime = 'audio/mpeg';
+    else if (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) mime = 'audio/aac';
+    else if (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) mime = 'audio/mpeg';
+    if (!mime) return { error: 'この音声の形式は送れませんでした。もう一度話してみてください。' };
     return { buf, mime };
   }
   async function notifyNewMessage(type, id, profile) {
@@ -648,7 +662,7 @@ function createApp(pool) {
   app.post('/api/messages', h(async (req, res) => {
     const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
     const body = cleanText((req.body || {}).body, true);
-    const audioRaw = (req.body || {}).audioDataUrl;
+    const audioRaw = (req.body || {}).audioDataUrl || (req.body || {}).audioBase64;
     let audio = null, audioSeconds = null;
     if (audioRaw) {
       /* 音声は掲示板以外の全部のルーム（名無しさん掲示板だけ文字のみ） */
@@ -663,7 +677,9 @@ function createApp(pool) {
     if (body && body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
     const acc = await channelAccess(req.deviceId, type, id);
     if (!acc.ok) return res.status(403).json({ error: acc.error });
-    if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
+    /* 通話っぽい音声は短い区切りで何度も届くので、文字とは別に数えます（1分90区切りまで） */
+    const rate = audio ? await rateOk(req.deviceId, 'voice_log', 90) : await rateOk(req.deviceId);
+    if (!rate) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
     const row = await one(
       `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, audio_data, audio_mime, audio_seconds, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
