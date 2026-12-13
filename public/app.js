@@ -207,7 +207,7 @@ for (const id of ['#myQr', '#rinrinQr']) {
   });
   img.addEventListener('load', () => { delete img.dataset.retried; });
 }
-const DEFAULT_ICON = 'icons/icon-192.webp?v=29';
+const DEFAULT_ICON = 'icons/icon-192.webp?v=70';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
@@ -1535,7 +1535,7 @@ function browserNotify(ev, text) {
   /* タップしたらすぐそのチャットが開くよう、開く場所を通知に持たせます */
   const slim = { type: ev.type, refId: ev.refId, refName: ev.refName, actorPublic: ev.actorPublic, actorLabel: ev.actorLabel };
   const opts = {
-    body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=29',
+    body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=70',
     data: { ev: slim, url: './#notice=' + encodeURIComponent(JSON.stringify(slim)) },
   };
   const reg = window.__winnieSwRegistration;

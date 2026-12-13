@@ -1,6 +1,6 @@
-# Winnie. v1.1.1（Render + Neon 公開版）
+# Winnie.（ウィニー）v1.1.1｜登録不要の匿名メッセージアプリ
 
-匿名メッセージアプリ Winnie. の本家版を、無料で公開するための構成です。
+Winnie.（ウィニー）は、やさしいひとことを届ける登録不要の匿名メッセージアプリです。QRコードや4桁コードで、1対1・グループでお話しできます。本家版を無料で公開するための構成です。
 
 - 公開中：https://winnie-r8ug.onrender.com/（Render無料＋Neon DB、branch `render-neon` から自動デプロイ）
 - 見た目：黒板背景（深緑の板面＋木枠、チョーク文字、緑 #07B123）。スマホ・PC両対応、枠内スクロール
@@ -39,7 +39,7 @@
 
 ```bash
 npm install
-npm test   # pg-mem（Postgres互換のメモリ内DB）で144項目を検証
+npm test   # pg-mem（Postgres互換のメモリ内DB）で184項目を検証
 DATABASE_URL=postgresql://... ADMIN_PASSWORD=... npm start
 ```
 
