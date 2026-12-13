@@ -4,22 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Winnie.</title>
-<meta name="theme-color" content="#fff8ee">
+<meta name="theme-color" content="#1d352a">
+<meta name="color-scheme" content="dark">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=28" fetchpriority="high">
+<link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=28" fetchpriority="high">
+<link rel="stylesheet" href="style.css?v=20261213-tab28">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
-<div id="splash" class="splash"><img src="splash.jpg" alt="Winnie."></div>
-<div id="endSplash" class="splash hidden"><img src="splash.jpg" alt="Winnie."></div>
+<div id="splash" class="splash"><picture><source type="image/webp" srcset="splash-828.webp?v=28 828w, splash.webp?v=28 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." fetchpriority="high" decoding="async"></picture></div>
+<div id="endSplash" class="splash hidden"><picture><source type="image/webp" srcset="splash-828.webp?v=28 828w, splash.webp?v=28 1179w" sizes="100vw"><img src="splash.jpg" alt="Winnie." loading="lazy" decoding="async"></picture></div>
 <div id="ended" class="ended hidden">
   <p class="ended-title">アプリを終了しました。</p>
   <button id="reopenBtn" class="btn">もう一度開く</button>
@@ -34,7 +34,7 @@
   <!-- ホーム -->
   <section id="view-home" class="view">
     <div class="card mascot-card">
-      <img class="mascot-img" src="icons/icon-512.png" alt="Winnie. のうさぎさんとくまさん">
+      <picture><source type="image/webp" srcset="icons/icon-192.webp?v=28"><img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん"></picture>
       <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
       <p class="mascot-sub">登録はいりません。気持ちのままに、そっと置いていってください。</p>
     </div>
@@ -44,7 +44,6 @@
         <div class="profile-text">
           <div class="profile-label">あなたの表示名</div>
           <div id="myLabel" class="profile-name">…</div>
-          <div id="myAnon" class="profile-anon"></div>
         </div>
       </div>
       <div class="row wrap">
@@ -60,8 +59,11 @@
       </div>
       <div class="qr-box">
         <div class="profile-label">あなたの交換用コード</div>
-        <img id="myQr" class="qr" alt="交換用QRコード">
-        <div class="small-note">お相手に読み取ってもらってください。お互いに読み取り合うと交換が成立します。</div>
+        <div class="qr-stage">
+          <img id="myQr" class="qr" width="240" height="240" decoding="async" alt="交換用QRコード">
+          <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
+        </div>
+        <div class="small-note">お相手に読み取ってもらうと、お話しできるようになります。</div>
       </div>
       <div class="scan-box">
         <div class="profile-label">お相手のコードを読み取る</div>
@@ -70,8 +72,23 @@
           <button id="scanBtn" class="btn">読み取る</button>
           <button id="cameraBtn" class="btn ghost">カメラで読み取る</button>
         </div>
-        <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
         <div id="scanMsg" class="small-note"></div>
+        <div id="scanChoice" class="scan-choice hidden">
+          <div class="scan-choice-title">どちらでお話ししますか？</div>
+          <div class="scan-choice-btns">
+            <button id="choiceRenren" class="btn">れんれんルーム（グループ）</button>
+            <button id="choiceRonron" class="btn">ろんろんルーム（1対1）</button>
+          </div>
+          <div id="choiceGroup" class="hidden">
+            <div class="small-note">お相手を招待するグループを選んでください。</div>
+            <div id="choiceGroupList" class="row wrap"></div>
+            <div class="row wrap">
+              <input id="choiceGroupName" class="input grow" type="text" placeholder="新しいグループの名前">
+              <button id="choiceGroupCreate" class="btn ghost">作って招待する</button>
+            </div>
+          </div>
+          <button id="choiceCancel" class="btn ghost small">キャンセル</button>
+        </div>
       </div>
       <div id="blockBox" class="block-box hidden">
         <div class="profile-label">ブロック中の方</div>
@@ -108,10 +125,12 @@
         <button id="rinrinJoin" class="btn">入室する</button>
         <button id="rinrinCamera" class="btn ghost">QRを読み取る</button>
       </div>
-      <video id="rinrinVideo" class="scan-video hidden" playsinline muted></video>
       <div id="rinrinInvite" class="qr-box hidden">
         <div class="profile-label">招待用コード</div>
-        <img id="rinrinQr" class="qr" alt="招待用QRコード">
+        <div class="qr-stage">
+          <img id="rinrinQr" class="qr" width="240" height="240" decoding="async" alt="招待用QRコード">
+          <video id="rinrinVideo" class="scan-video hidden" playsinline muted></video>
+        </div>
         <div id="rinrinCodeText" class="code-text"></div>
       </div>
       <div id="rinrinMine"></div>
@@ -122,11 +141,15 @@
   <!-- れんれんルーム -->
   <section id="view-renren" class="view hidden">
     <h2>れんれんルーム</h2>
-    <p class="note">QRコードの交換が成立した方だけを招待できるグループです。</p>
+    <p class="note">グループのコードが一致したら、入ってお話しできます。QRコードの交換が成立した方を招待することもできます。</p>
     <div class="card">
       <div class="row wrap">
         <input id="renrenName" class="input grow" type="text" maxlength="40" placeholder="グループの名前">
         <button id="renrenCreate" class="btn">グループを作る</button>
+      </div>
+      <div class="row wrap">
+        <input id="renrenCode" class="input grow" type="text" placeholder="グループのコード" autocomplete="off">
+        <button id="renrenJoin" class="btn ghost">コードで入る</button>
       </div>
       <div id="renrenList"></div>
     </div>
@@ -136,7 +159,7 @@
   <!-- るんるんルーム -->
   <section id="view-runrun" class="view hidden">
     <h2>るんるんルーム</h2>
-    <p class="note">知らない方とランダムに1対1でお話しします。このルームだけ、あなたの名前は固定のものになります。</p>
+    <p class="note">前に話した人を優先して探します。いないときは、知らない方とランダムに1対1でお話しします。会話の内容は残りません。このルームだけ、あなたの名前は固定のものになります。</p>
     <div class="card">
       <div class="row wrap">
         <span>あなたの固定の名前：<b id="runrunFixed">…</b></span>
@@ -147,6 +170,7 @@
         <button id="runrunEnd" class="btn ghost hidden">やめる</button>
       </div>
       <div id="runrunStatus" class="small-note"></div>
+      <div id="runrunHistory"></div>
     </div>
     <div id="runrunChat"></div>
   </section>
@@ -176,9 +200,12 @@
   <!-- ろんろんルーム -->
   <section id="view-ronron" class="view hidden">
     <h2>ろんろんルーム</h2>
-    <p class="note">QRコードの交換が成立した方とだけ、1対1でお話しできます。交換はホームのコードから行ってください。</p>
+    <p class="note">コードが一致した方と、1対1でお話しできます。コードの読み取りはホームから行ってください。</p>
     <div class="card">
-      <div class="profile-label">交換が成立した方</div>
+      <div class="row wrap pair-head">
+        <div class="profile-label">交換が成立した方</div>
+        <button id="pairRefresh" class="btn ghost small" type="button">更新</button>
+      </div>
       <div id="pairList"></div>
     </div>
     <div id="ronronChat"></div>
@@ -206,13 +233,13 @@
 </main>
 
 <nav id="tabbar">
-  <button data-view="home" class="tab active">ホーム</button>
-  <button data-view="rinrin" class="tab">りんりん</button>
-  <button data-view="renren" class="tab">れんれん</button>
-  <button data-view="runrun" class="tab">るんるん</button>
-  <button data-view="ranran" class="tab">らんらん</button>
-  <button data-view="ronron" class="tab">ろんろん</button>
-  <button data-view="board" class="tab">名無しさん</button>
+  <button data-view="home" class="tab active"><span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg></span><span class="tab-label">ホーム</span></button>
+  <button data-view="rinrin" class="tab"><span class="tab-icon" aria-hidden="true">✿</span><span class="tab-label">りんりん</span></button>
+  <button data-view="renren" class="tab"><span class="tab-icon" aria-hidden="true">♡</span><span class="tab-label">れんれん</span></button>
+  <button data-view="runrun" class="tab"><span class="tab-icon" aria-hidden="true">★</span><span class="tab-label">るんるん</span></button>
+  <button data-view="ranran" class="tab"><span class="tab-icon" aria-hidden="true">♪</span><span class="tab-label">らんらん</span></button>
+  <button data-view="ronron" class="tab"><span class="tab-icon" aria-hidden="true">☀</span><span class="tab-label">ろんろん</span></button>
+  <button data-view="board" class="tab"><span class="tab-icon" aria-hidden="true">✎</span><span class="tab-label">名無しさん</span></button>
 </nav>
 
 <div id="warnModal" class="modal hidden">
@@ -225,6 +252,6 @@
   </div>
 </div>
 
-<script src="app.js"></script>
+<script src="app.js?v=20261213-tab28"></script>
 </body>
 </html>

@@ -1,0 +1,24 @@
+# Winnie. Render 無料Webサービス設定
+# Render ダッシュボードで「New + → Blueprint」を選び、このリポジトリの
+# render-neon ブランチを指定すると読み込まれます。
+# DATABASE_URL と ADMIN_PASSWORD はダッシュボードで本人が入力します（ここには書きません）。
+services:
+  - type: web
+    name: winnie
+    runtime: node
+    plan: free
+    branch: render-neon
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: WINNIE_SCHEMA
+        value: winnie
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

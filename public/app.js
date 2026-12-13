@@ -2,15 +2,35 @@
 /* Winnie. 画面の動作 */
 const $ = (s) => document.querySelector(s);
 
-/* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン） */
-let deviceId = localStorage.getItem('winnie_device');
-if (!deviceId) {
-  deviceId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
-  localStorage.setItem('winnie_device', deviceId);
+/* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
+   Safariのプライベートブラウズ等で保存できない場合も、画面が止まらないよう
+   メモリ上に控えるフォールバック付きで読み書きします。 */
+const memoryStore = {};
+const store = {
+  get(key) {
+    try { return localStorage.getItem(key) ?? memoryStore[key] ?? null; }
+    catch { return memoryStore[key] ?? null; }
+  },
+  set(key, value) {
+    memoryStore[key] = value;
+    try { localStorage.setItem(key, value); } catch {}
+  },
+  remove(key) {
+    delete memoryStore[key];
+    try { localStorage.removeItem(key); } catch {}
+  },
+};
+function newDeviceId() {
+  return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
 }
-let deviceToken = localStorage.getItem('winnie_token') || '';
+let deviceId = store.get('winnie_device');
+if (!deviceId) {
+  deviceId = newDeviceId();
+  store.set('winnie_device', deviceId);
+}
+let deviceToken = store.get('winnie_token') || '';
 
-async function api(path, opts = {}) {
+async function api(path, opts = {}, retried = false) {
   const headers = { 'Content-Type': 'application/json', 'x-device-id': deviceId };
   if (deviceToken) headers['x-device-token'] = deviceToken;
   const res = await fetch(path, {
@@ -21,9 +41,23 @@ async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (data && data.deviceToken) {
     deviceToken = data.deviceToken;
-    localStorage.setItem('winnie_token', deviceToken);
+    store.set('winnie_token', deviceToken);
   }
-  if (!res.ok) throw new Error(data.error || 'うまくいきませんでした。');
+  if (!res.ok) {
+    /* 合言葉が合わない（保存できなかった／古くなった）場合は行き止まりにせず、
+       新しい端末として登録し直して、同じ操作を1回だけやり直します。
+       401の操作はサーバーで実行されていないので、二重送信にはなりません。 */
+    if (res.status === 401 && data.code === 'device_auth' && !retried) {
+      deviceId = newDeviceId();
+      deviceToken = '';
+      store.set('winnie_device', deviceId);
+      store.remove('winnie_token');
+      const result = await api(path, opts, true);
+      loadProfile().catch(() => {});
+      return result;
+    }
+    throw new Error(data.error || 'うまくいきませんでした。');
+  }
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', body: body || {} });
@@ -39,54 +73,90 @@ const chats = {}; // key -> {type,id,el,poll}
 let activeView = 'home';
 
 /* ---------- 起動時の画像（5秒） ---------- */
+function hideSplash(el) {
+  el.classList.add('fade-out');
+  setTimeout(() => { el.classList.add('hidden'); el.classList.remove('fade-out'); }, 380);
+}
+setTimeout(() => hideSplash($('#splash')), 5000);
 window.addEventListener('load', () => {
-  setTimeout(() => { $('#splash').classList.add('hidden'); }, 5000);
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  }
+  const registerSw = () => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
+        .then((registration) => registration.update())
+        .catch(() => {});
+    }
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(registerSw, { timeout: 3000 });
+  else setTimeout(registerSw, 1000);
 });
 
 /* ---------- 終了ボタン ---------- */
 $('#closeBtn').addEventListener('click', () => {
   $('#endSplash').classList.remove('hidden');
   setTimeout(() => {
-    $('#endSplash').classList.add('hidden');
+    hideSplash($('#endSplash'));
     $('#ended').classList.remove('hidden');
   }, 5000);
 });
 $('#reopenBtn').addEventListener('click', () => {
   $('#ended').classList.add('hidden');
   $('#splash').classList.remove('hidden');
-  setTimeout(() => { $('#splash').classList.add('hidden'); }, 5000);
+  setTimeout(() => hideSplash($('#splash')), 5000);
+});
+
+/* ---------- 入力中はタブバーを引っ込める（キーボード・入力欄に被らない） ---------- */
+document.addEventListener('focusin', (e) => {
+  if (e.target.matches('input, select, textarea')) document.body.classList.add('keyboard-open');
+});
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!document.activeElement || !document.activeElement.matches('input, select, textarea')) {
+      document.body.classList.remove('keyboard-open');
+    }
+  }, 60);
 });
 
 /* ---------- タブ切り替え ---------- */
 const VIEWS = ['home', 'rinrin', 'renren', 'runrun', 'ranran', 'ronron', 'board'];
 document.querySelectorAll('#tabbar .tab').forEach((btn) => {
+  btn.addEventListener('pointerdown', () => btn.classList.add('pressed'), { passive: true });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+    btn.addEventListener(ev, () => btn.classList.remove('pressed'), { passive: true }));
   btn.addEventListener('click', () => showView(btn.dataset.view));
 });
 function showView(v) {
+  if (v === activeView && !$('#view-' + v).classList.contains('hidden')) return;
   activeView = v;
   VIEWS.forEach((x) => { $('#view-' + x).classList.toggle('hidden', x !== v); });
   document.querySelectorAll('#tabbar .tab').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'rinrin') loadRinrinMine();
   if (v === 'renren') loadGroups();
   if (v === 'ronron') loadPairs();
-  if (v === 'board') loadThreads();
+  if (v === 'board') { loadBoardMetaOnce(); loadThreads(); }
   if (v === 'ranran') loadRanran();
-  window.scrollTo(0, 0);
+  if (v === 'runrun') loadRunrunHistory();
+  $('#main').scrollTop = 0;
 }
 
 /* ---------- プロフィール ---------- */
-const DEFAULT_ICON = 'icons/icon-192.png';
+/* QR画像が読み込めなかったら、キャッシュを避けて1回だけ取り直す */
+for (const id of ['#myQr', '#rinrinQr']) {
+  const img = $(id);
+  img.addEventListener('error', () => {
+    if (!img.src || img.dataset.retried) return;
+    img.dataset.retried = '1';
+    img.src = img.src + (img.src.includes('?') ? '&' : '?') + 'retry=' + Date.now();
+  });
+  img.addEventListener('load', () => { delete img.dataset.retried; });
+}
+const DEFAULT_ICON = 'icons/icon-192.webp?v=28';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
 }
 function renderProfile() {
   $('#myLabel').textContent = myProfile.label;
-  $('#myAnon').textContent = 'あなたの番号：' + myProfile.anonId;
-  $('#myIcon').src = myProfile.iconUrl ? myProfile.iconUrl + '&t=' + Date.now() : DEFAULT_ICON;
+  $('#myIcon').src = myProfile.iconUrl || DEFAULT_ICON;
   $('#nameInput').value = myProfile.displayName || '';
   $('#myQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE:' + myProfile.publicId);
 }
@@ -123,66 +193,214 @@ $('#iconDelete').addEventListener('click', async () => {
 });
 
 /* ---------- QR読み取り（カメラ／貼り付け） ---------- */
-async function scanWithCamera(videoEl, onText) {
-  if (!('BarcodeDetector' in window)) {
-    alert('このブラウザではカメラ読み取りが使えません。コードの文字を貼り付けてください。');
+/* カメラの映像はこの端末の中だけで調べます。サーバーには送りません。 */
+let activeScanStop = null;
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = 'jsqr.js?v=20261213-qr1';
+    sc.onload = () => resolve(!!window.jsQR);
+    sc.onerror = () => resolve(false);
+    document.head.appendChild(sc);
+  });
+}
+async function scanWithCamera(videoEl, btnEl, onText, qrImgEl) {
+  if (activeScanStop) { activeScanStop(); return; } // もう一度押すと止まります
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert('この端末ではカメラが使えません。コードの文字を入れてください。');
     return;
   }
-  let stream;
+  /* カメラ映像はQRコード表示部分の枠の中で出します（2026-12-13 ユーザー指示）。
+   * 止めたら元のQR表示に戻ります。招待コード未作成で枠が隠れていた場合は、
+   * 読み取りの間だけ枠を出し、止めたらまた隠します。 */
+  const stageEl = videoEl.closest('.qr-stage');
+  const boxEl = videoEl.closest('.qr-box');
+  const boxWasHidden = !!(boxEl && boxEl.classList.contains('hidden'));
+  const btnLabel = btnEl ? btnEl.textContent : '';
+  let stream = null;
+  let stopped = false;
+  let timer = null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    videoEl.srcObject = null;
+    videoEl.classList.add('hidden');
+    if (qrImgEl) qrImgEl.classList.remove('hidden');
+    if (stageEl) stageEl.classList.remove('scanning');
+    if (boxEl && boxWasHidden) boxEl.classList.add('hidden');
+    if (btnEl) btnEl.textContent = btnLabel;
+    if (activeScanStop === stop) activeScanStop = null;
+  };
+  activeScanStop = stop;
+  if (boxEl) boxEl.classList.remove('hidden');
+  if (qrImgEl) qrImgEl.classList.add('hidden');
+  videoEl.classList.remove('hidden');
+  if (stageEl) {
+    stageEl.classList.add('scanning');
+    stageEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  if (btnEl) btnEl.textContent = 'カメラを止める';
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
   } catch {
-    alert('カメラを使えませんでした。コードの文字を貼り付けてください。');
+    stop();
+    alert('カメラを使えませんでした。カメラの使用を許可するか、コードの文字を入れてください。');
     return;
   }
+  if (stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const useDetector = 'BarcodeDetector' in window;
+  if (!useDetector && !(await loadJsQr())) {
+    stop();
+    alert('読み取りの準備ができませんでした。コードの文字を入れてください。');
+    return;
+  }
+  if (stopped) return;
   videoEl.srcObject = stream;
-  videoEl.classList.remove('hidden');
-  await videoEl.play();
-  const detector = new BarcodeDetector({ formats: ['qr_code'] });
-  const stop = () => { stream.getTracks().forEach((t) => t.stop()); videoEl.classList.add('hidden'); };
+  try { await videoEl.play(); } catch {}
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const detector = useDetector ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  timer = setTimeout(stop, 60000);
   const tick = async () => {
-    if (!stream.active) return;
+    if (stopped) return;
     try {
-      const codes = await detector.detect(videoEl);
-      if (codes && codes.length) { stop(); onText(codes[0].rawValue); return; }
+      let text = '';
+      if (detector) {
+        const codes = await detector.detect(videoEl);
+        if (codes && codes.length) text = codes[0].rawValue || '';
+      } else if (videoEl.readyState >= 2 && videoEl.videoWidth) {
+        const scale = Math.min(1, 640 / videoEl.videoWidth);
+        canvas.width = Math.round(videoEl.videoWidth * scale);
+        canvas.height = Math.round(videoEl.videoHeight * scale);
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const found = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+        if (found) text = found.data || '';
+      }
+      if (text) { stop(); onText(text.trim()); return; }
     } catch {}
-    requestAnimationFrame(tick);
+    setTimeout(() => requestAnimationFrame(tick), 120);
   };
   tick();
-  setTimeout(stop, 30000);
 }
-$('#cameraBtn').addEventListener('click', () => {
-  scanWithCamera($('#scanVideo'), (text) => { $('#scanInput').value = text; doScan(); });
+$('#cameraBtn').addEventListener('click', (ev) => {
+  scanWithCamera($('#scanVideo'), ev.currentTarget, (text) => {
+    if (text.startsWith('WINNIE:') || text.startsWith('WINNIE-ROOM:')) {
+      $('#scanInput').value = text;
+      doScan();
+    } else {
+      $('#scanMsg').textContent = 'Winnie. のコードではありませんでした。お相手の画面のQRコードを読み取ってください。';
+    }
+  }, $('#myQr'));
 });
 $('#scanBtn').addEventListener('click', doScan);
-async function doScan() {
+/* 交換コードを読み取ったら、れんれん（グループ）かろんろん（1対1）か選んでもらいます */
+let pendingScan = null; // { payload, result } result は交換処理の結果（選び直しでも使い回します）
+function doScan() {
   const v = $('#scanInput').value.trim();
   if (!v) return;
-  if (v.startsWith('WINNIE-ROOM:')) { // ルーム招待だった場合
+  if (v.startsWith('WINNIE-ROOM:')) { // りんりんルーム招待はそのまま入室
+    hideScanChoice();
     showView('rinrin');
     $('#rinrinCode').value = v.slice('WINNIE-ROOM:'.length);
     joinRinrin();
     return;
   }
-  try {
-    const r = await post('/api/qr/scan', { payload: v });
-    $('#scanMsg').textContent = r.established
-      ? `${r.partner.label} さんと交換が成立しました。ろんろんルームでお話しできます。`
-      : `${r.partner.label} さんのコードを読み取りました。お相手にもあなたのコードを読み取ってもらうと交換が成立します。`;
+  pendingScan = { payload: v, result: null };
+  $('#choiceGroup').classList.add('hidden');
+  $('#scanChoice').classList.remove('hidden');
+  $('#scanMsg').textContent = 'コードを読み取りました。どちらでお話ししますか？';
+  $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function hideScanChoice() {
+  pendingScan = null;
+  $('#scanChoice').classList.add('hidden');
+  $('#choiceGroup').classList.add('hidden');
+}
+$('#choiceCancel').addEventListener('click', () => {
+  hideScanChoice();
+  $('#scanInput').value = '';
+  $('#scanMsg').textContent = '';
+});
+async function runExchange() {
+  if (!pendingScan) return null;
+  if (!pendingScan.result) {
+    pendingScan.result = await post('/api/qr/scan', { payload: pendingScan.payload });
     loadBlocks();
+  }
+  return pendingScan.result;
+}
+function exchangeWaitMsg(r) {
+  $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。お相手にもあなたのコードを読み取ってもらうと交換が成立します。成立したら、もう一度選んでください。`;
+}
+$('#choiceRonron').addEventListener('click', async () => {
+  try {
+    const r = await runExchange();
+    if (!r) return;
+    if (!r.established) { exchangeWaitMsg(r); return; }
+    const partner = r.partner;
+    hideScanChoice();
+    $('#scanInput').value = '';
+    $('#scanMsg').textContent = `${partner.label} さんと交換が成立しました。`;
+    showView('ronron');
+    createChat($('#ronronChat'), 'pair', partner.publicId, partner.label + ' さん');
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+});
+$('#choiceRenren').addEventListener('click', async () => {
+  try {
+    const r = await runExchange();
+    if (!r) return;
+    if (!r.established) { exchangeWaitMsg(r); return; }
+    $('#scanMsg').textContent = `${r.partner.label} さんと交換が成立しました。招待するグループを選んでください。`;
+    const g = await api('/api/groups/mine');
+    const list = $('#choiceGroupList');
+    list.innerHTML = '';
+    if (!g.groups.length) {
+      list.innerHTML = '<div class="small-note">グループはまだありません。下で新しく作れます。</div>';
+    }
+    g.groups.forEach((gr) => {
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost small';
+      btn.textContent = `「${gr.name}」に招待する`;
+      btn.addEventListener('click', () => inviteToGroup(gr.groupId, gr.name));
+      list.appendChild(btn);
+    });
+    $('#choiceGroup').classList.remove('hidden');
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+});
+async function inviteToGroup(groupId, groupName) {
+  if (!pendingScan || !pendingScan.result) return;
+  const partner = pendingScan.result.partner;
+  try {
+    await post('/api/groups/invite', { groupId, publicId: partner.publicId });
+    hideScanChoice();
+    $('#scanInput').value = '';
+    $('#scanMsg').textContent = `${partner.label} さんを「${groupName}」に招待しました。`;
+    showView('renren');
+    createChat($('#renrenChat'), 'group', String(groupId), groupName);
   } catch (e) { $('#scanMsg').textContent = e.message; }
 }
+$('#choiceGroupCreate').addEventListener('click', async () => {
+  const name = $('#choiceGroupName').value.trim();
+  if (!name) { $('#scanMsg').textContent = '新しいグループの名前を入れてください。'; return; }
+  try {
+    const g = await post('/api/groups/create', { name });
+    $('#choiceGroupName').value = '';
+    await inviteToGroup(g.groupId, g.name);
+  } catch (e) { $('#scanMsg').textContent = e.message; }
+});
 
 /* ---------- ブロック一覧 ---------- */
-async function loadBlocks() {
-  try {
-    const r = await api('/api/blocks');
+function renderBlocks(blocks) {
     const box = $('#blockBox');
-    if (!r.blocks.length) { box.classList.add('hidden'); return; }
+    if (!blocks.length) { box.classList.add('hidden'); return; }
     box.classList.remove('hidden');
     const ul = $('#blockList');
     ul.innerHTML = '';
-    r.blocks.forEach((b) => {
+    blocks.forEach((b) => {
       const li = document.createElement('li');
       li.textContent = b.label + ' ';
       const btn = document.createElement('button');
@@ -192,16 +410,18 @@ async function loadBlocks() {
       li.appendChild(btn);
       ul.appendChild(li);
     });
-  } catch {}
+}
+async function loadBlocks() {
+  try { renderBlocks((await api('/api/blocks')).blocks); } catch {}
 }
 
 /* ---------- ホームのルームカード ---------- */
 const ROOM_CARDS = [
   ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームです。コードかQRコードで招待できます。'],
-  ['renren', 'れんれんルーム', 'QRコードの交換が成立した方だけのグループです。'],
-  ['runrun', 'るんるんルーム', '知らない方とランダムに1対1でお話しします。名前は固定です。'],
+  ['renren', 'れんれんルーム', 'コードが一致したら入れるグループです。'],
+  ['runrun', 'るんるんルーム', '前に話した人を優先して探す1対1です。名前は固定です。'],
   ['ranran', 'らんらんルーム', 'SNSでログイン認証を完了された方だけが入れます。'],
-  ['ronron', 'ろんろんルーム', 'QRコードの交換が成立した方とだけ1対1でお話しできます。'],
+  ['ronron', 'ろんろんルーム', 'コードが一致した方と1対1でお話しできます。'],
   ['board', '名無しさんルーム', '匿名の掲示板です。'],
 ];
 function renderRoomCards() {
@@ -210,6 +430,11 @@ function renderRoomCards() {
   ROOM_CARDS.forEach(([view, name, desc]) => {
     const d = document.createElement('div');
     d.className = 'card room-card';
+    d.setAttribute('role', 'button');
+    d.tabIndex = 0;
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showView(view); }
+    });
     d.innerHTML = `<div class="room-name">${name}</div><div class="room-desc">${desc}</div>`;
     d.addEventListener('click', () => showView(view));
     wrap.appendChild(d);
@@ -263,6 +488,10 @@ $('#warnCancel').addEventListener('click', () => {
 /* ---------- チャット共通 ---------- */
 function createChat(container, type, id, title) {
   const key = type + ':' + id;
+  // 同じ場所・同じ相手の古い確認（ポーリング）を止める。積み重なると全体が重くなる
+  Object.keys(chats).forEach((k) => {
+    if (k === key || chats[k].container === container) stopChat(k);
+  });
   container.innerHTML = '';
   const box = document.createElement('div');
   box.className = 'chat';
@@ -278,31 +507,48 @@ function createChat(container, type, id, title) {
   const input = box.querySelector('input');
   const messagesEl = box.querySelector('.messages');
 
+  let lastSignature = '';
+  let refreshing = false;
   async function refresh() {
+    if (refreshing || document.hidden) return;
+    refreshing = true;
     try {
       const r = await api(`/api/messages?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
+      const signature = JSON.stringify(r.messages);
+      if (signature === lastSignature) return; // 変わっていなければ描き直さない（ガタつき防止）
+      const firstLoad = lastSignature === '';
+      const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+      lastSignature = signature;
       messagesEl.innerHTML = '';
-      r.messages.forEach((m) => messagesEl.appendChild(renderMessage(m, refresh)));
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      r.messages.forEach((m) => { const el = renderMessage(m, refresh, type); if (el) messagesEl.appendChild(el); });
+      // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
+      if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
       messagesEl.innerHTML = `<div class="small-note">${e.message}</div>`;
       stopChat(key);
-    }
+    } finally { refreshing = false; }
   }
   box.querySelector('form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const text = input.value.trim();
     if (!text) return;
     confirmSend(text, async () => {
+      input.value = '';
+      const temp = renderMessage({ mine: true, body: text, createdAt: new Date().toISOString(), label: '' }, refresh, type);
+      if (temp) { temp.classList.add('sending'); messagesEl.appendChild(temp); messagesEl.scrollTop = messagesEl.scrollHeight; }
       try {
         await post('/api/messages', { type, id, body: text });
-        input.value = '';
+        lastSignature = '';
         refresh();
-      } catch (e) { alert(e.message); }
+      } catch (e) {
+        if (temp) temp.remove();
+        input.value = text;
+        alert(e.message);
+      }
     });
   });
-  const poll = setInterval(refresh, 2000);
-  chats[key] = { poll };
+  const poll = setInterval(refresh, 1500);
+  chats[key] = { poll, container, refresh };
   refresh();
   return key;
 }
@@ -310,23 +556,27 @@ function stopChat(key) {
   if (chats[key]) { clearInterval(chats[key].poll); delete chats[key]; }
 }
 function stopAllChats() { Object.keys(chats).forEach(stopChat); }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) Object.values(chats).forEach((c) => c.refresh && c.refresh());
+});
 
-function renderMessage(m, refresh) {
+function renderMessage(m, refresh, type) {
+  if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
   const d = document.createElement('div');
   d.className = 'msg' + (m.mine ? ' mine' : '');
   const meta = document.createElement('div');
   meta.className = 'meta';
-  meta.textContent = m.label + ' ・ ' + new Date(m.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(m.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  // 自分の吹き出しは名前を出さず時刻だけ（掲示板は投稿者表示を従来どおり残す）
+  meta.textContent = (m.mine && type !== 'thread') ? time : m.label + ' ・ ' + time;
   d.appendChild(meta);
   const body = document.createElement('div');
   body.className = 'body';
-  if (m.deleted) { body.textContent = 'この投稿は消されました。'; d.classList.add('faded'); }
-  else if (m.hidden) { body.textContent = '通報が集まったため、一時的に表示を止めています。'; d.classList.add('faded'); }
-  else body.textContent = m.body;
+  body.textContent = m.body;
   d.appendChild(body);
   const tools = document.createElement('div');
   tools.className = 'tools';
-  if (m.mine && !m.deleted) {
+  if (m.mine) {
     const del = document.createElement('button');
     del.textContent = '消す';
     del.addEventListener('click', async () => {
@@ -335,7 +585,7 @@ function renderMessage(m, refresh) {
     });
     tools.appendChild(del);
   }
-  if (!m.mine && !m.deleted) {
+  if (!m.mine) {
     const rep = document.createElement('button');
     rep.textContent = '通報する';
     rep.addEventListener('click', async () => {
@@ -368,11 +618,19 @@ $('#rinrinCreate').addEventListener('click', async () => {
   } catch (e) { alert(e.message); }
 });
 $('#rinrinJoin').addEventListener('click', joinRinrin);
-$('#rinrinCamera').addEventListener('click', () => {
-  scanWithCamera($('#rinrinVideo'), (text) => {
-    $('#rinrinCode').value = text.replace('WINNIE-ROOM:', '').trim();
-    joinRinrin();
-  });
+$('#rinrinCamera').addEventListener('click', (ev) => {
+  scanWithCamera($('#rinrinVideo'), ev.currentTarget, (text) => {
+    if (text.startsWith('WINNIE-ROOM:')) {
+      $('#rinrinCode').value = text.slice('WINNIE-ROOM:'.length).trim();
+      joinRinrin();
+    } else if (text.startsWith('WINNIE:')) { // 交換コードならホームで選択肢を出す
+      showView('home');
+      $('#scanInput').value = text;
+      doScan();
+    } else {
+      alert('りんりんルームの招待コードではありませんでした。お相手の招待QRコードを読み取ってください。');
+    }
+  }, $('#rinrinQr'));
 });
 async function joinRinrin() {
   const code = $('#rinrinCode').value.trim();
@@ -425,9 +683,21 @@ $('#renrenCreate').addEventListener('click', async () => {
   const name = $('#renrenName').value.trim();
   if (!name) return;
   try {
-    await post('/api/groups/create', { name });
+    const g = await post('/api/groups/create', { name });
     $('#renrenName').value = '';
-    loadGroups();
+    await loadGroups();
+    createChat($('#renrenChat'), 'group', String(g.groupId), g.name);
+    if (g.code) alert(`グループを作りました。コードは「${g.code}」です。お相手に伝えてください。`);
+  } catch (e) { alert(e.message); }
+});
+$('#renrenJoin').addEventListener('click', async () => {
+  const code = $('#renrenCode').value.trim();
+  if (!code) return;
+  try {
+    const g = await post('/api/groups/join', { code });
+    $('#renrenCode').value = '';
+    await loadGroups();
+    createChat($('#renrenChat'), 'group', String(g.groupId), g.name);
   } catch (e) { alert(e.message); }
 });
 async function loadGroups() {
@@ -443,6 +713,12 @@ async function loadGroups() {
       title.innerHTML = `<span class="t"></span> <span class="small-note">${gr.memberCount}人</span>`;
       title.querySelector('.t').textContent = gr.name;
       d.appendChild(title);
+      if (gr.code) {
+        const codeLine = document.createElement('div');
+        codeLine.className = 'small-note';
+        codeLine.textContent = `コード：${gr.code}（お相手に伝えると、コードで入れます）`;
+        d.appendChild(codeLine);
+      }
       const row = document.createElement('div');
       row.className = 'row wrap';
       const open = document.createElement('button');
@@ -476,36 +752,73 @@ async function loadGroups() {
 /* ---------- るんるんルーム ---------- */
 let runrunMatchId = null;
 let runrunPoll = null;
-$('#runrunStart').addEventListener('click', startRunrun);
-async function startRunrun() {
+let runrunPartnerId = null;
+let runrunOpts = {};
+$('#runrunStart').addEventListener('click', () => startRunrun({}));
+async function loadRunrunHistory() {
+  const wrap = $('#runrunHistory');
   try {
-    const r = await post('/api/runrun/start');
+    const r = await api('/api/runrun/history');
+    wrap.innerHTML = '';
+    if (!r.history.length) return;
+    const head = document.createElement('div');
+    head.className = 'profile-label';
+    head.textContent = '前に話した人';
+    wrap.appendChild(head);
+    r.history.forEach((h) => {
+      const row = document.createElement('div');
+      row.className = 'row wrap history-row';
+      const name = document.createElement('span');
+      name.textContent = h.fixedId + (h.waiting ? '（今、探しています）' : '');
+      const b = document.createElement('button');
+      b.className = 'btn ghost small';
+      b.textContent = 'この人を探す';
+      b.addEventListener('click', () => startRunrun({ preferId: h.fixedId }));
+      row.append(name, b);
+      wrap.appendChild(row);
+    });
+    const clear = document.createElement('button');
+    clear.className = 'btn ghost';
+    clear.textContent = 'るんるんの履歴を消す';
+    clear.addEventListener('click', async () => {
+      try { await post('/api/runrun/history/clear'); loadRunrunHistory(); } catch (e) { alert(e.message); }
+    });
+    wrap.appendChild(clear);
+  } catch {}
+}
+function runrunMatched(r) {
+  runrunMatchId = r.matchId;
+  runrunPartnerId = r.partnerId || null;
+  $('#runrunStatus').textContent = r.fromHistory
+    ? '前に話した方とつながりました。' : 'お相手が見つかりました。';
+  $('#runrunNext').classList.remove('hidden');
+  $('#runrunEnd').classList.remove('hidden');
+  $('#view-runrun').classList.add('chatting');
+  createChat($('#runrunChat'), 'match', String(r.matchId), 'るんるんルーム');
+  clearInterval(runrunPoll);
+  requestAnimationFrame(() => $('#runrunChat').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+async function startRunrun(opts) {
+  runrunOpts = opts || {};
+  try {
+    const r = await post('/api/runrun/start', runrunOpts);
     $('#runrunFixed').textContent = r.fixedId;
     if (r.status === 'matched') {
-      runrunMatchId = r.matchId;
-      $('#runrunStatus').textContent = 'お相手が見つかりました。';
-      $('#runrunNext').classList.remove('hidden');
-      $('#runrunEnd').classList.remove('hidden');
-      createChat($('#runrunChat'), 'match', String(r.matchId), 'るんるんルーム');
-      clearInterval(runrunPoll);
+      runrunMatched(r);
     } else {
-      $('#runrunStatus').textContent = 'お相手を探しています…';
+      $('#runrunStatus').textContent = runrunOpts.preferId
+        ? 'その方を探しています。来たらつながります…' : 'お相手を探しています…';
       $('#runrunEnd').classList.remove('hidden');
       clearInterval(runrunPoll);
       runrunPoll = setInterval(async () => {
-        const rr = await post('/api/runrun/start').catch(() => null);
-        if (rr && rr.status === 'matched') {
-          clearInterval(runrunPoll);
-          runrunMatchId = rr.matchId;
-          $('#runrunStatus').textContent = 'お相手が見つかりました。';
-          $('#runrunNext').classList.remove('hidden');
-          createChat($('#runrunChat'), 'match', String(rr.matchId), 'るんるんルーム');
-        }
+        const rr = await post('/api/runrun/start', runrunOpts).catch(() => null);
+        if (rr && rr.status === 'matched') runrunMatched(rr);
       }, 2000);
     }
   } catch (e) { alert(e.message); }
 }
 async function stopRunrun() {
+  $('#view-runrun').classList.remove('chatting');
   clearInterval(runrunPoll);
   stopAllChats();
   $('#runrunChat').innerHTML = '';
@@ -513,15 +826,18 @@ async function stopRunrun() {
   $('#runrunEnd').classList.add('hidden');
   $('#runrunStatus').textContent = '';
   runrunMatchId = null;
+  loadRunrunHistory();
 }
 $('#runrunEnd').addEventListener('click', async () => {
   try { await post('/api/runrun/end'); } catch {}
+  runrunPartnerId = null;
   stopRunrun();
 });
 $('#runrunNext').addEventListener('click', async () => {
+  const excludeId = runrunPartnerId;
   try { await post('/api/runrun/next'); } catch {}
   await stopRunrun();
-  startRunrun();
+  startRunrun(excludeId ? { excludeId } : {});
 });
 
 /* ---------- らんらんルーム ---------- */
@@ -572,10 +888,10 @@ async function loadPairs() {
     const wrap = $('#pairList');
     wrap.innerHTML = '';
     if (!r.pairs.length) {
-      wrap.innerHTML = '<div class="small-note">まだ交換が成立した方はいません。ホームでお互いのコードを読み取り合ってください。</div>';
+      wrap.innerHTML = '<div class="small-note">まだコードが一致した方はいません。ホームでお相手のコードを読み取ってください。</div>';
       return;
     }
-    r.pairs.forEach((p) => {
+    r.pairs.slice(0, 3).forEach((p) => {
       const d = document.createElement('div');
       d.className = 'pair-item row wrap';
       const name = document.createElement('span');
@@ -590,7 +906,17 @@ async function loadPairs() {
   } catch {}
 }
 
+$('#pairRefresh').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '更新中…';
+  try { await loadPairs(); } finally { btn.disabled = false; btn.textContent = '更新'; }
+});
+
 /* ---------- 名無しさんルーム（掲示板） ---------- */
+let boardMetaLoaded = false;
+function loadBoardMetaOnce() { if (!boardMetaLoaded) { boardMetaLoaded = true; loadBoardMeta(); } }
 async function loadBoardMeta() {
   try {
     const r = await api('/api/board/categories');
@@ -651,8 +977,13 @@ function openThread(threadId, title) {
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
-  await loadProfile().catch(() => {});
-  loadBlocks();
-  loadBoardMeta();
+  try {
+    const r = await post('/api/bootstrap');
+    myProfile = r.profile;
+    renderProfile();
+    renderBlocks(r.blocks || []);
+  } catch {
+    await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
+  }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
 })();
