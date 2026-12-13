@@ -115,6 +115,9 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.messages (
   hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_msg_channel ON ${SCHEMA}.messages(channel_type, channel_id, id);
+ALTER TABLE ${SCHEMA}.messages ADD COLUMN IF NOT EXISTS audio_data BYTEA;
+ALTER TABLE ${SCHEMA}.messages ADD COLUMN IF NOT EXISTS audio_mime TEXT;
+ALTER TABLE ${SCHEMA}.messages ADD COLUMN IF NOT EXISTS audio_seconds INTEGER;
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.reports (
   message_id INTEGER NOT NULL,
   reporter TEXT NOT NULL,
@@ -340,7 +343,7 @@ function createApp(pool) {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',
-      'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+      'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
       'Content-Security-Policy': isAdmin
         ? "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         : "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
@@ -354,7 +357,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab43' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab44' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -598,47 +601,100 @@ function createApp(pool) {
         id: r.id, mine: r.sender === req.deviceId, label: r.sender_label,
         senderPublic: r.sender_public,
         body: r.deleted ? null : (r.hidden ? null : r.body),
+        audioSeconds: (!r.deleted && !r.hidden && r.audio_data) ? (Number(r.audio_seconds) || null) : null,
         deleted: !!r.deleted, hidden: !!r.hidden, createdAt: Number(r.created_at),
       });
     }
     res.json({ messages: out });
   }));
-  app.post('/api/messages', h(async (req, res) => {
-    const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
-    const body = cleanText((req.body || {}).body, true);
-    if (!body || body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
-    const acc = await channelAccess(req.deviceId, type, id);
-    if (!acc.ok) return res.status(403).json({ error: acc.error });
-    if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
-    const row = await one(
-      `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [type, acc.channelId || id, req.deviceId, req.profile.public_id, acc.label, body, now()]);
-    /* 開いていない場所への新着を、相手側へお知らせする（らんらん・掲示板は対象外） */
+  /* 音声メッセージの形式確認（申告と中身が合っているか。最大60秒・1.5MBまで） */
+  function parseAudio(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return null;
+    const m = dataUrl.match(/^data:audio\/(webm|ogg|mp4|x-m4a|mpeg|wav|x-wav);codecs=[^;,]+;base64,(.+)$/)
+      || dataUrl.match(/^data:audio\/(webm|ogg|mp4|x-m4a|mpeg|wav|x-wav);base64,(.+)$/);
+    if (!m) return { error: '音声の形式がちがいます。' };
+    const buf = Buffer.from(m[2], 'base64');
+    if (!buf.length || buf.length > 1536 * 1024) return { error: '音声が大きすぎます。60秒以内でお願いします。' };
+    const kind = m[1];
+    const magicOk =
+      ((kind === 'webm') && buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) ||
+      ((kind === 'ogg') && buf.length > 4 && buf.toString('ascii', 0, 4) === 'OggS') ||
+      ((kind === 'mp4' || kind === 'x-m4a') && buf.length > 8 && buf.toString('ascii', 4, 8) === 'ftyp') ||
+      ((kind === 'mpeg') && buf.length > 3 && ((buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) || buf.toString('ascii', 0, 3) === 'ID3')) ||
+      ((kind === 'wav' || kind === 'x-wav') && buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE');
+    if (!magicOk) return { error: '音声の形式がちがいます。もう一度録ってみてください。' };
+    const mime = kind === 'x-m4a' ? 'audio/mp4' : kind === 'x-wav' ? 'audio/wav' : 'audio/' + kind;
+    return { buf, mime };
+  }
+  async function notifyNewMessage(type, id, profile) {
     try {
       if (type === 'room') {
         const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [Number(id) || 0]);
         const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [Number(id) || 0]);
-        for (const m of mems) await notifyMessage(m.device_id, req.profile, `room:${id}`, room ? room.code : null);
+        for (const m of mems) await notifyMessage(m.device_id, profile, `room:${id}`, room ? room.code : null);
       } else if (type === 'group') {
         const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [Number(id) || 0]);
         const mems = await q(`SELECT device_id FROM ${T('group_members')} WHERE group_id = $1`, [Number(id) || 0]);
-        for (const m of mems) await notifyMessage(m.device_id, req.profile, `group:${id}`, g ? g.name : null);
+        for (const m of mems) await notifyMessage(m.device_id, profile, `group:${id}`, g ? g.name : null);
       } else if (type === 'pair') {
         const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
-        if (other) await notifyMessage(other.device_id, req.profile, `pair:${req.profile.public_id}`, null);
+        if (other) await notifyMessage(other.device_id, profile, `pair:${profile.public_id}`, null);
       } else if (type === 'match') {
         const m = await one(`SELECT * FROM ${T('matches')} WHERE id = $1`, [Number(id) || 0]);
-        if (m) await notifyMessage(m.device_a === req.deviceId ? m.device_b : m.device_a, req.profile, `match:${id}`, null);
+        if (m) await notifyMessage(m.device_a === profile.device_id ? m.device_b : m.device_a, profile, `match:${id}`, null);
       }
     } catch {}
+  }
+  app.post('/api/messages', h(async (req, res) => {
+    const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
+    const body = cleanText((req.body || {}).body, true);
+    const audioRaw = (req.body || {}).audioDataUrl;
+    let audio = null, audioSeconds = null;
+    if (audioRaw) {
+      /* 音声は掲示板以外の全部のルーム（名無しさん掲示板だけ文字のみ） */
+      if (!['room', 'group', 'match', 'pair', 'ranran'].includes(type)) {
+        return res.status(400).json({ error: '掲示板では音声は送れません。' });
+      }
+      audio = parseAudio(audioRaw);
+      if (audio.error) return res.status(400).json({ error: audio.error });
+      audioSeconds = Math.min(60, Math.max(1, Math.round(Number((req.body || {}).audioSeconds) || 1)));
+    }
+    if (!audio && (!body || body.length > 1000)) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
+    if (body && body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
+    const acc = await channelAccess(req.deviceId, type, id);
+    if (!acc.ok) return res.status(403).json({ error: acc.error });
+    if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
+    const row = await one(
+      `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, audio_data, audio_mime, audio_seconds, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [type, acc.channelId || id, req.deviceId, req.profile.public_id, acc.label,
+       body || null, audio ? audio.buf : null, audio ? audio.mime : null, audioSeconds, now()]);
+    /* 開いていない場所への新着を、相手側へお知らせする（らんらん・掲示板は対象外） */
+    await notifyNewMessage(type, id, req.profile);
     res.json({ id: row.id });
+  }));
+  /* 音声の再生用：入れる場所の人だけ、消えていない・隠れていない音声だけ聞けます */
+  app.get('/api/messages/:id/audio', h(async (req, res) => {
+    const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [Number(req.params.id) || 0]);
+    if (!row || !row.audio_data || row.deleted || row.hidden) return res.status(404).json({ error: '音声が見つかりません。' });
+    let canSee = row.sender === req.deviceId;
+    if (!canSee && row.channel_type === 'pair') {
+      canSee = String(row.channel_id).split(':').includes(req.profile.public_id);
+    } else if (!canSee) {
+      canSee = (await channelAccess(req.deviceId, row.channel_type, row.channel_id)).ok;
+    }
+    if (!canSee) return res.status(403).json({ error: 'この音声は聞けません。' });
+    if (row.sender !== req.deviceId && await isBlockedBy(req.deviceId, row.sender)) {
+      return res.status(403).json({ error: 'この音声は聞けません。' });
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.type(row.audio_mime || 'audio/webm').send(Buffer.from(row.audio_data));
   }));
   app.post('/api/messages/delete', h(async (req, res) => {
     const id = Number((req.body || {}).messageId);
     const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]);
     if (!row || row.sender !== req.deviceId) return res.status(403).json({ error: '自分の投稿だけ消せます。' });
-    await q(`UPDATE ${T('messages')} SET deleted = 1, body = NULL WHERE id = $1`, [id]);
+    await q(`UPDATE ${T('messages')} SET deleted = 1, body = NULL, audio_data = NULL WHERE id = $1`, [id]);
     res.json({ ok: true });
   }));
 

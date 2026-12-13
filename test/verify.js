@@ -43,7 +43,7 @@ async function main() {
   check('healthz 200', r.status === 200 && r.json.ok === true);
   check('X-Content-Type-Options', r.headers.get('x-content-type-options') === 'nosniff');
   check('X-Frame-Options DENY', r.headers.get('x-frame-options') === 'DENY');
-  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=(self)') && (r.headers.get('permissions-policy') || '').includes('microphone=()'));
+  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=(self)') && (r.headers.get('permissions-policy') || '').includes('microphone=(self)'));
   check('CSP あり', (r.headers.get('content-security-policy') || '').includes("default-src 'self'"));
   r = await call(null, 'GET', '/');
   check('トップページ 200', r.status === 200 && r.text.includes('Winnie.'));
@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab43');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab44');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -447,6 +447,50 @@ async function main() {
     appSrc.includes('checkAppVersion') && appSrc.includes('reloadForNewVersion'));
   check('画面: Service WorkerのURLに版が付く',
     appSrc.includes("'sw.js?v=' + APP_TAB"));
+
+
+  console.log('[音声チャット：掲示板以外すべて]');
+  const webmBytes = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(200, 7)]);
+  const webmUrl = 'data:audio/webm;codecs=opus;base64,' + webmBytes.toString('base64');
+  const V1 = { deviceId: 'device-voice-01', token: null };
+  const V2 = { deviceId: 'device-voice-02', token: null };
+  await call(V1, 'POST', '/api/profile', {});
+  await call(V2, 'POST', '/api/profile', {});
+  r = await call(V1, 'POST', '/api/rinrin/create', {});
+  const vRoom = r.json.roomId, vCode = r.json.code;
+  await call(V2, 'POST', '/api/rinrin/join', { code: vCode });
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom), audioDataUrl: webmUrl, audioSeconds: 5 });
+  check('りんりん: 音声を送れる', r.status === 200 && !!r.json.id);
+  const voiceId = r.json.id;
+  r = await call(V2, 'GET', `/api/messages?type=room&id=${vRoom}`);
+  check('りんりん: 相手に音声（5秒）が届く',
+    r.status === 200 && r.json.messages.some((m) => m.id === voiceId && m.audioSeconds === 5 && !m.mine));
+  r = await call(V2, 'GET', `/api/messages/${voiceId}/audio`);
+  check('りんりん: 相手が音声を再生できる（形式・中身）',
+    r.status === 200 && (r.headers.get('content-type') || '').includes('audio/webm') && r.text.length > 100);
+  r = await call(C, 'GET', `/api/messages/${voiceId}/audio`);
+  check('部外者は音声を聞けない403', r.status === 403);
+  r = await call(V1, 'POST', '/api/messages', {
+    type: 'room', id: String(vRoom),
+    audioDataUrl: 'data:audio/webm;base64,' + Buffer.from('not-audio-data').toString('base64'), audioSeconds: 3 });
+  check('音声でないものは400', r.status === 400);
+  r = await call(V1, 'POST', '/api/ranran/login', { provider: 'Google', externalId: 'voice-ext' });
+  r = await call(V1, 'POST', '/api/messages', { type: 'ranran', id: 'main', audioDataUrl: webmUrl, audioSeconds: 60 });
+  check('らんらん: 音声を送れる（掲示板以外すべて）', r.status === 200 && !!r.json.id);
+  r = await call(A, 'POST', '/api/board/threads', { category: '雑談', title: '音声テスト掲示板' });
+  const vThread = r.json.threadId || r.json.id;
+  r = await call(A, 'POST', '/api/messages', { type: 'thread', id: String(vThread), audioDataUrl: webmUrl, audioSeconds: 3 });
+  check('名無しさん掲示板: 音声は送れない400', r.status === 400);
+  r = await call(V1, 'POST', '/api/messages/delete', { messageId: voiceId });
+  check('自分の音声を消せる', r.status === 200);
+  r = await call(V2, 'GET', `/api/messages/${voiceId}/audio`);
+  check('消した音声は聞けない404', r.status === 404);
+  check('画面: 音声パネルは掲示板以外すべて（らんらん含む）',
+    appSrc.includes("'room', 'group', 'match', 'pair', 'ranran'"));
+  check('画面: 大きな丸ボタン＋波形＋聞いています表示（GPT音声モード風）',
+    appSrc.includes('voice-orb') && appSrc.includes('voice-wave') && appSrc.includes('聞いています'));
+  check('画面: マイク許可なしの平易な案内',
+    appSrc.includes('マイクが使えません') && appSrc.includes('文字でも送れます'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {

@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 42; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 44; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -600,13 +600,26 @@ function createChat(container, type, id, title) {
   container.innerHTML = '';
   const box = document.createElement('div');
   box.className = 'chat';
+  const voiceOk = ['room', 'group', 'match', 'pair', 'ranran'].includes(type); // 掲示板以外すべて
   box.innerHTML = `
     <div class="chat-title"></div>
     <div class="messages"></div>
+    ${voiceOk ? `<div class="voice-panel">
+      <button type="button" class="voice-orb" aria-label="音声で話す">
+        <span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </button>
+      <div class="voice-status">押して話す</div>
+      <div class="voice-actions hidden">
+        <button type="button" class="btn small voice-play">聞く</button>
+        <button type="button" class="btn small voice-send">音声を送る</button>
+        <button type="button" class="btn small voice-cancel">やり直す</button>
+      </div>
+    </div>` : ''}
     <form class="chat-form">
       <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
       <button class="btn" type="submit">送る</button>
     </form>`;
+  if (voiceOk) setupVoicePanel(box, type, id, () => { lastSignature = ''; refresh(); });
   box.querySelector('.chat-title').textContent = title;
   container.appendChild(box);
   const input = box.querySelector('input');
@@ -680,6 +693,180 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) Object.values(chats).forEach((c) => c.refresh && c.refresh());
 });
 
+
+/* ---------- 音声チャット（GPTの音声モード風） ----------
+ * 大きな丸いボタンを押して話し、もう一度押すと止まります。
+ * 止めたら「聞く」で確かめて、「音声を送る」で相手に届きます（最大60秒）。 */
+let playingAudio = null; // { id, el, btn }
+function stopPlayingAudio() {
+  if (!playingAudio) return;
+  try { playingAudio.el.pause(); } catch {}
+  if (playingAudio.btn) {
+    playingAudio.btn.textContent = '▶';
+    playingAudio.btn.classList.remove('playing');
+    const bars = playingAudio.btn.parentElement && playingAudio.btn.parentElement.querySelector('.voice-bars');
+    if (bars) bars.classList.remove('playing');
+  }
+  playingAudio = null;
+}
+async function togglePlayAudio(m, btn) {
+  if (playingAudio && playingAudio.id === m.id) { stopPlayingAudio(); return; }
+  stopPlayingAudio();
+  btn.textContent = '…';
+  try {
+    const headers = { 'x-device-id': deviceId };
+    if (deviceToken) headers['x-device-token'] = deviceToken;
+    const res = await fetch(`/api/messages/${m.id}/audio`, { headers });
+    if (!res.ok) throw new Error('音声を聞けませんでした。');
+    const url = URL.createObjectURL(await res.blob());
+    const el = new Audio(url);
+    playingAudio = { id: m.id, el, btn };
+    btn.textContent = '■';
+    btn.classList.add('playing');
+    const bars = btn.parentElement.querySelector('.voice-bars');
+    if (bars) bars.classList.add('playing');
+    el.addEventListener('ended', () => { URL.revokeObjectURL(url); stopPlayingAudio(); });
+    el.addEventListener('error', () => { URL.revokeObjectURL(url); stopPlayingAudio(); });
+    await el.play();
+  } catch (e) {
+    btn.textContent = '▶';
+    alert(e.message || '音声を聞けませんでした。');
+  }
+}
+function setupVoicePanel(box, type, id, onSent) {
+  const orb = box.querySelector('.voice-orb');
+  const status = box.querySelector('.voice-status');
+  const actions = box.querySelector('.voice-actions');
+  const playBtn = box.querySelector('.voice-play');
+  const sendBtn = box.querySelector('.voice-send');
+  const cancelBtn = box.querySelector('.voice-cancel');
+  const bars = [...box.querySelectorAll('.voice-wave i')];
+  const supported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  if (!supported) {
+    orb.disabled = true;
+    orb.classList.add('unsupported');
+    status.textContent = 'この端末では音声は使えません。文字で送ってください。';
+    return;
+  }
+  let recorder = null, stream = null, chunks = [], startedAt = 0, timer = null;
+  let audioCtx = null, raf = 0, previewUrl = null, previewEl = null, recorded = null;
+  const setBars = (level) => {
+    bars.forEach((b, i) => {
+      const wave = 0.35 + 0.65 * Math.abs(Math.sin((i / bars.length) * Math.PI));
+      b.style.transform = `scaleY(${Math.max(0.15, Math.min(1, level * wave + 0.12))})`;
+    });
+  };
+  setBars(0.18);
+  function cleanupStream() {
+    cancelAnimationFrame(raf);
+    if (timer) clearInterval(timer);
+    timer = null;
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    setBars(0.18);
+  }
+  function resetPreview() {
+    recorded = null;
+    if (previewEl) { previewEl.pause(); previewEl = null; }
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    actions.classList.add('hidden');
+    orb.classList.remove('recording', 'ready');
+    status.textContent = '押して話す';
+  }
+  async function startRecording() {
+    stopPlayingAudio();
+    resetPreview();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      status.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
+      return;
+    }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg']
+      .find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } });
+    try {
+      recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+    } catch {
+      cleanupStream();
+      status.textContent = 'この端末では音声は使えません。文字で送ってください。';
+      return;
+    }
+    chunks = [];
+    recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+    recorder.addEventListener('stop', () => {
+      const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      cleanupStream();
+      orb.classList.remove('recording');
+      const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || mime || 'audio/webm' });
+      recorder = null;
+      if (!blob.size) { status.textContent = 'うまく録れませんでした。もう一度押して話してください。'; return; }
+      recorded = { blob, seconds };
+      previewUrl = URL.createObjectURL(blob);
+      orb.classList.add('ready');
+      status.textContent = `${seconds}秒 録れました。聞いて確かめるか、そのまま送れます。`;
+      actions.classList.remove('hidden');
+    });
+    /* 波形を声の大きさで動かす（GPT音声モード風） */
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      audioCtx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const v of data) sum += Math.abs(v - 128);
+        setBars(Math.min(1, (sum / data.length) / 28));
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch { orb.classList.add('recording'); }
+    startedAt = Date.now();
+    recorder.start(250);
+    orb.classList.add('recording');
+    status.textContent = '聞いています… 0秒（もう一度押すと止まります）';
+    timer = setInterval(() => {
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      status.textContent = `聞いています… ${sec}秒（もう一度押すと止まります）`;
+      if (sec >= 60 && recorder && recorder.state === 'recording') recorder.stop();
+    }, 250);
+  }
+  orb.addEventListener('click', () => {
+    if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+    startRecording();
+  });
+  playBtn.addEventListener('click', () => {
+    if (!previewUrl) return;
+    if (previewEl && !previewEl.paused) { previewEl.pause(); playBtn.textContent = '聞く'; return; }
+    previewEl = new Audio(previewUrl);
+    playBtn.textContent = '止める';
+    previewEl.addEventListener('ended', () => { playBtn.textContent = '聞く'; });
+    previewEl.play().catch(() => { playBtn.textContent = '聞く'; });
+  });
+  cancelBtn.addEventListener('click', resetPreview);
+  sendBtn.addEventListener('click', async () => {
+    if (!recorded || sendBtn.disabled) return;
+    sendBtn.disabled = true;
+    status.textContent = '送っています…';
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(recorded.blob);
+      });
+      await post('/api/messages', { type, id, audioDataUrl: dataUrl, audioSeconds: recorded.seconds });
+      resetPreview();
+      status.textContent = '音声を送りました。';
+      onSent();
+    } catch (e) {
+      status.textContent = e.message || '送れませんでした。もう一度お試しください。';
+    } finally { sendBtn.disabled = false; }
+  });
+}
+
 function renderMessage(m, refresh, type) {
   if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
   const d = document.createElement('div');
@@ -690,10 +877,35 @@ function renderMessage(m, refresh, type) {
   // 自分の吹き出しは名前を出さず時刻だけ（掲示板は投稿者表示を従来どおり残す）
   meta.textContent = (m.mine && type !== 'thread') ? time : m.label + ' ・ ' + time;
   d.appendChild(meta);
-  const body = document.createElement('div');
-  body.className = 'body';
-  body.textContent = m.body;
-  d.appendChild(body);
+  if (m.audioSeconds) {
+    const voice = document.createElement('div');
+    voice.className = 'voice-msg';
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'voice-play-btn';
+    play.textContent = '▶';
+    play.setAttribute('aria-label', '音声を聞く');
+    play.addEventListener('click', () => togglePlayAudio(m, play));
+    const barsEl = document.createElement('span');
+    barsEl.className = 'voice-bars';
+    barsEl.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 12; i++) {
+      const bar = document.createElement('i');
+      bar.style.height = `${8 + Math.round(14 * Math.abs(Math.sin(i * 1.7)))}px`;
+      barsEl.appendChild(bar);
+    }
+    const sec = document.createElement('span');
+    sec.className = 'voice-seconds';
+    sec.textContent = `${m.audioSeconds}秒`;
+    voice.append(play, barsEl, sec);
+    d.appendChild(voice);
+  }
+  if (m.body) {
+    const body = document.createElement('div');
+    body.className = 'body';
+    body.textContent = m.body;
+    d.appendChild(body);
+  }
   const tools = document.createElement('div');
   tools.className = 'tools';
   if (m.mine) {
