@@ -147,7 +147,7 @@ async function main() {
   r = await call(G, 'POST', '/api/qr/scan', { payload: gDigits, preview: true });
   check('自分の4桁コードは案内400', r.status === 400 && /自分のコード/.test(r.json.error));
   r = await call(G, 'POST', '/api/qr/scan', { payload: '0000', preview: true });
-  check('無い4桁コードは404＋確認案内', r.status === 404 && /コードを確認/.test(r.json.error));
+  check('無い4桁コードは404＋確認案内', r.status === 404 && /コードを確かめて/.test(r.json.error));
   const H = { deviceId: 'device-hhhh-0009', token: null };
   await call(H, 'POST', '/api/profile', {});
   let scanLast = 0;
@@ -386,8 +386,8 @@ async function main() {
   r = await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${kPub}`, choice: 'renren' });
   check('れんれん選択でも成立', r.status === 200 && r.json.established === true);
   r = await call(K, 'GET', '/api/events?since=0');
-  check('れんれん選択ではろんろん用のお知らせを出さない',
-    !r.json.events.some((e) => e.type === 'exchange'));
+  check('れんれん選択でも受け手へ知らせる（れんれん画面へすぐ切替・ろんろん誤開なし）',
+    r.json.events.some((e) => e.type === 'exchange' && e.refName === 'renren'));
   r = await call(I, 'POST', '/api/groups/create', { name: '自動切替グループ' });
   const gid2 = r.json.groupId;
   r = await call(I, 'POST', '/api/groups/invite', { groupId: gid2, publicId: kPub });
@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab50');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab74');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -435,10 +435,22 @@ async function main() {
   check('画面: 新着メッセージは自動切替の対象外',
     autoOpenTarget({ type: 'message', refId: 'pair:p1' }) === null);
   const nowMs = Date.now();
-  check('画面: 10分以内の出来事は自動切替する',
-    isFreshAutoOpen({ createdAt: nowMs - 60 * 1000 }, nowMs) === true);
+  check('画面: 30分以内の出来事は自動切替する',
+    isFreshAutoOpen({ createdAt: nowMs - 20 * 60 * 1000 }, nowMs) === true);
   check('画面: 古い出来事は自動切替しない（バーで知らせる）',
     isFreshAutoOpen({ createdAt: nowMs - 60 * 60 * 1000 }, nowMs) === false);
+  check('画面: れんれん選択の時点でも受け手が切り替わる',
+    autoOpenTarget({ type: 'exchange', refName: 'renren', actorPublic: 'p1' }) === 'renren:p1');
+  check('画面: りんりん入室でも作成側がチャットへ切り替わる',
+    autoOpenTarget({ type: 'rinrin_join', refId: 3 }) === 'room:3');
+  check('画面: 起動のたび直近を確認して未開封を救済する',
+    appSrc.includes('winnie_opened_event') && appSrc.includes("api('/api/events?recent=1')"));
+  check('画面: iPhone復帰（pageshow）でもすぐ確認する',
+    appSrc.includes("'pageshow'"));
+  check('画面: 切り替えた画面が見えているか確かめる',
+    appSrc.includes('autoOpenVisible'));
+  check('画面: 画面の版がサーバーと一致（旧キャッシュ誤検知なし）',
+    appSrc.includes('const APP_TAB = 57;'));
   check('画面: 入力途中・別チャット中でも止める条件が無い',
     !appSrc.includes('autoOpenBusy'));
   check('画面: 失敗したら次の確認で開き直す（pending再試行）',
@@ -490,9 +502,9 @@ async function main() {
   check('画面: 別画面なし・入力欄まわりに小さな波形と状態表示',
     !appSrc.includes('voice-orb') && !appSrc.includes('voice-panel')
     && appSrc.includes('voice-inline') && appSrc.includes('voice-wave')
-    && appSrc.includes('聞いています…'));
+    && appSrc.includes('聞いてるよ…'));
   check('画面: マイク許可なしの平易な案内',
-    appSrc.includes('マイクが使えません') && appSrc.includes('文字でも送れます'));
+    appSrc.includes('マイクが使えないよ') && appSrc.includes('文字でも送れるよ'));
 
   console.log('[音声：iPhone録音の受け付け＋通話っぽく]');
   const mp4Bytes = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypM4A '), Buffer.alloc(300, 3)]);
@@ -514,7 +526,7 @@ async function main() {
   check('AAC形式も受け付ける', r.status === 200 && !!r.json.id);
   r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
     audioBase64: Buffer.from('not-audio').toString('base64'), audioSeconds: 3 });
-  check('音声でないものは理由つき400', r.status === 400 && /形式/.test(r.json.error || ''));
+  check('音声でないものは理由つき400', r.status === 400 && /形/.test(r.json.error || ''));
   let segOk = 0;
   for (let i = 0; i < 12; i++) {
     r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
@@ -523,8 +535,8 @@ async function main() {
   }
   check('通話区切り: 1分に10区切りを超えても送れる', segOk === 12, 'ok=' + segOk);
   check('画面: 通話っぽく自動送信・自動再生・音声ボタン再押しで終了・ミュート/終了ボタンなし',
-    appSrc.includes('聞いています…（音声ボタンで終わります）')
-    && appSrc.includes('相手の声が流れています')
+    appSrc.includes('聞いてるよ…（音声ボタンで終わるよ）')
+    && appSrc.includes('相手の声が流れてるよ')
     && appSrc.includes("callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); })")
     && !appSrc.includes('voice-mute') && !appSrc.includes('voice-end')
     && appSrc.includes('audioBase64'));
@@ -532,13 +544,163 @@ async function main() {
     appSrc.includes('forceScroll = true') && appSrc.includes('const firstLoad = !hasLoaded'));
   check('画面: iPhoneで再生できるmp4を優先録音',
     appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
-  check('画面: 音声ボタンは送るボタンの左・説明は短くチャット外・別画面なし',
+  check('画面: 音声ボタンは送信ボタンの左・案内文はメッセージ、書いてね！・説明は短くチャット外・別画面なし',
     appSrc.indexOf('voice-call-btn') > 0
-    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送る')
-    && appSrc.includes('音声ボタンで通話っぽく話せます')
-    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送る'));
+    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送信')
+    && appSrc.includes('placeholder="メッセージ、書いてね！"')
+    && appSrc.includes('音声ボタンで通話っぽく話せます。<br>話し終わると自動で届きます。')
+    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送信'));
   check('画面: 送れなかった理由と再送ボタン',
-    appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
+    appSrc.includes('送れなかったよ（') && appSrc.includes('もう一度送る'));
+
+  console.log('[「お話しする」通知]');
+  const T1 = { deviceId: 'device-talk-001', token: null };
+  const T2 = { deviceId: 'device-talk-002', token: null };
+  const T3 = { deviceId: 'device-talk-003', token: null };
+  r = await call(T1, 'POST', '/api/profile', {}); const t1Pub = r.json.publicId;
+  r = await call(T2, 'POST', '/api/profile', {}); const t2Pub = r.json.publicId;
+  r = await call(T3, 'POST', '/api/profile', {}); const t3Pub = r.json.publicId;
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: コード未一致の相手には403', r.status === 403);
+  await call(T1, 'POST', '/api/qr/scan', { payload: `WINNIE:${t2Pub}`, choice: 'ronron' });
+  await call(T1, 'POST', '/api/qr/scan', { payload: `WINNIE:${t3Pub}`, choice: 'ronron' });
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: 交換済み相手へ通知OK', r.status === 200 && r.json.notified === 1, JSON.stringify(r.json));
+  r = await call(T2, 'GET', '/api/events?since=0');
+  check('お話しする: 相手にtalk通知（タップで開く場所付き）',
+    r.json.events.some((e) => e.type === 'talk' && e.refId === `pair:${t1Pub}` && e.actorPublic === t1Pub));
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: 連打は30秒制限で429', r.status === 429);
+  r = await call(T1, 'POST', '/api/groups/create', { name: 'お話しグループ' });
+  const tGid = r.json.groupId;
+  await call(T1, 'POST', '/api/groups/invite', { groupId: tGid, publicId: t2Pub });
+  await call(T1, 'POST', '/api/groups/invite', { groupId: tGid, publicId: t3Pub });
+  r = await call(T1, 'POST', '/api/talk', { type: 'group', id: String(tGid) });
+  check('お話しする: グループの他メンバー全員へ通知', r.status === 200 && r.json.notified === 2, JSON.stringify(r.json));
+  r = await call(T3, 'GET', '/api/events?since=0');
+  check('お話しする: グループ通知にグループ名と開く場所',
+    r.json.events.some((e) => e.type === 'talk' && e.refId === `group:${tGid}` && e.refName === 'お話しグループ'));
+  r = await call(C, 'POST', '/api/talk', { type: 'group', id: String(tGid) });
+  check('お話しする: 部外者はグループへ通知できない403', r.status === 403);
+  r = await call(T1, 'POST', '/api/rinrin/create', {});
+  const tRoom = r.json.roomId, tCode = r.json.code;
+  r = await call(T1, 'POST', '/api/talk', { type: 'room', id: String(tRoom) });
+  check('お話しする: 相手がまだいないルームは400案内', r.status === 400);
+  await call(T2, 'POST', '/api/rinrin/join', { code: tCode });
+  r = await call(T1, 'POST', '/api/talk', { type: 'room', id: String(tRoom) });
+  check('お話しする: りんりんの相手へ通知OK', r.status === 200 && r.json.notified === 1);
+  r = await call(T2, 'GET', '/api/events?since=0');
+  check('お話しする: りんりん通知に開く場所',
+    r.json.events.some((e) => e.type === 'talk' && e.refId === `room:${tRoom}`));
+  r = await call(T1, 'POST', '/api/board/threads', { category: '雑談', title: 'お話しテスト掲示板' });
+  const tThread = r.json.threadId || r.json.id;
+  r = await call(T1, 'POST', '/api/talk', { type: 'thread', id: String(tThread) });
+  check('お話しする: 掲示板は対象外400', r.status === 400);
+  r = await call(T1, 'POST', '/api/talk', { type: 'ranran', id: 'main' });
+  check('お話しする: らんらんは対象外400', r.status === 400);
+  await call(T2, 'POST', '/api/block', { publicId: t1Pub });
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: ブロック相手には送れない403', r.status === 403);
+  check('画面: お話しするボタン（一覧・チャット見出し、掲示板/らんらん除く）',
+    appSrc.includes('function talkButton') && appSrc.includes("post('/api/talk'")
+    && appSrc.includes("'room', 'group', 'match', 'pair'")
+    && appSrc.includes("talkButton('pair'") && appSrc.includes("talkButton('group'")
+    && appSrc.includes("talkButton('room'"));
+  check('画面: 通知タップですぐチャットが開く（バー・ブラウザ通知）',
+    appSrc.includes("ev.type === 'message' || ev.type === 'talk'")
+    && !appSrc.includes("addBtn('チャットを開く'") && !appSrc.includes("addBtn('グループを開く'") && !appSrc.includes("addBtn('開く'") && !appSrc.includes("textContent = '開く'")
+    && appSrc.includes('function rowTap') && appSrc.includes('winnie-open-notice')
+    && appSrc.includes('openNoticeFromHash'));
+  const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v74'));
+  const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const styleSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  check('画面: ホーム画面追加の案内はAndroidの前でPC版だけ改行',
+    indexSrc.includes('ホーム画面に追加した『Winnie.』から開いて')
+    && indexSrc.includes('選んでね。<br class="pc-br">Androidの人は、')
+    && styleSrc.includes('.pc-br { display: none; }')
+    && styleSrc.includes('@media (min-width: 700px) { .pc-br { display: inline; } }')
+    && indexSrc.includes('相手に読み取ってもらうと、<br class="mobile-br">お話しできるようになるよ。')
+    && styleSrc.includes('.mobile-br { display: none; }')
+    && styleSrc.includes('@media (max-width: 699px) { .mobile-br { display: inline; } }')
+    && appSrc.includes('<span class="pc-only">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。</span><span class="mobile-only">SNSでログイン認証した人だけで、お話しできるルームになっているよ。</span>')
+    && indexSrc.includes('<p class="note"><span class="pc-only">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。</span><span class="mobile-only">SNSでログイン認証した人だけで、お話しできるルームになっているよ。</span><br>書き込みは7日で消えるよ。</p>')
+    && indexSrc.includes('SNSでログイン認証した人だけでお話しできる「らんらん」'));
+  check('画面: アイコン・ファビコン・SEO（ウィニー）',
+    indexSrc.includes('<title>Winnie.（ウィニー）｜登録不要の匿名メッセージアプリ</title>')
+    && indexSrc.includes('rel="icon" href="favicon.ico?v=70"')
+    && indexSrc.includes('rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=70"')
+    && indexSrc.includes('"alternateName":"ウィニー"')
+    && indexSrc.includes('icons/icon-192.webp?v=70')
+    && indexSrc.includes('<li>会員登録はいらないよ。</li>')
+    && indexSrc.includes('<li>メール認証もいらないよ。</li>')
+    && indexSrc.includes('<li>ログイン認証の必要なﾙｰﾑがあるよ。</li>'));
+  check('画面: ヘッダーに【通知あり】（♡と閉じるの間・通知がある時だけ・タップで開く）',
+    indexSrc.indexOf('class="logo"') < indexSrc.indexOf('id="noticeBadge"')
+    && indexSrc.indexOf('id="noticeBadge"') < indexSrc.indexOf('id="closeBtn"')
+    && indexSrc.includes('【通知あり】') && indexSrc.includes('notice-badge hidden')
+    && appSrc.includes('function setNoticeBadge') && appSrc.includes("$('#noticeBadge').addEventListener('click'")
+    && appSrc.includes('setNoticeBadge(ev)') && appSrc.includes('setNoticeBadge(null)')
+    && appSrc.includes('使い捨て 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。')
+    && indexSrc.includes('<p class="note">使い捨て 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。</p>')
+    && indexSrc.includes('「りんりん」は使い捨て 1 ON 1 ルームだよ。４桁のコード か QRコードで招待して、お話しできるよ。')
+    && appSrc.includes('４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。')
+    && indexSrc.includes('<p class="note">４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。</p>')
+    && indexSrc.includes('４桁のコード（合言葉）が合ったら入れるグループチャットの「れんれん」')
+    && appSrc.includes('４桁のコードが合った人と<br>1 ON 1 で、お話しできるよ。')
+    && indexSrc.includes('<p class="note">４桁のコードが合った人と<br>1 ON 1 で、お話しできるよ。<br>コードの読み取りはホームからしてね。</p>')
+    && indexSrc.includes('４桁のコードが合った人と1 ON 1でお話しできる「ろんろん」'));
+
+console.log('[スマホ通知（Web Push）]');
+  const P1 = { deviceId: 'device-push-001', token: null };
+  const P2 = { deviceId: 'device-push-002', token: null };
+  await call(P1, 'POST', '/api/profile', {});
+  const p1Pub = (await call(P1, 'GET', '/api/qr/mine')).json.publicId;
+  r = await call(P2, 'POST', '/api/profile', {});
+  r = await call(P1, 'GET', '/api/push/key');
+  check('push: 公開鍵が取れる（87文字）', r.status === 200 && typeof r.json.publicKey === 'string' && r.json.publicKey.length === 87);
+  const vapidPub = r.json.publicKey;
+  r = await call(P1, 'GET', '/api/push/key');
+  check('push: 公開鍵は毎回同じ（DB保存）', r.json.publicKey === vapidPub);
+  const fakeKeys = { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 3)]).toString('base64url'),
+    auth: Buffer.alloc(16, 5).toString('base64url') };
+  r = await call(P1, 'POST', '/api/push/subscribe',
+    { subscription: { endpoint: 'https://web.push.apple.com/test-endpoint-1', keys: fakeKeys } });
+  check('push: iPhone想定の購読を登録できる', r.status === 200 && r.json.ok === true, JSON.stringify(r.json));
+  r = await call(P1, 'POST', '/api/push/subscribe',
+    { subscription: { endpoint: 'https://evil.example.com/x', keys: fakeKeys } });
+  check('push: 知らない宛先は400（勝手な送信先を登録できない）', r.status === 400);
+  r = await call(P1, 'POST', '/api/push/subscribe',
+    { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: 'AA', auth: 'AA' } } });
+  check('push: 鍵の形が違う購読は400', r.status === 400);
+  const subRows = await pool.query(`SELECT COUNT(*)::int AS c FROM winnie.push_subscriptions WHERE device_id = 'device-push-001'`);
+  check('push: 購読がDBに1件だけ残る', subRows.rows[0].c === 1);
+  /* 通知が起きても元の操作（お話しする等）が止まらないこと */
+  await call(P2, 'POST', '/api/qr/scan', { payload: `WINNIE:${p1Pub}`, choice: 'ronron' });
+  r = await call(P2, 'POST', '/api/talk', { type: 'pair', id: p1Pub });
+  check('push: 購読相手への通知でも操作は200（送信失敗で止まらない）', r.status === 200);
+  r = await call(P1, 'POST', '/api/push/unsubscribe', {});
+  check('push: 通知オフで購読を消せる', r.status === 200 && r.json.ok === true);
+  const subRows2 = await pool.query(`SELECT COUNT(*)::int AS c FROM winnie.push_subscriptions WHERE device_id = 'device-push-001'`);
+  check('push: オフ後は購読が0件（サーバーからも送らない）', subRows2.rows[0].c === 0);
+  r = await call(P1, 'POST', '/api/push/test', {});
+  check('push: 未登録のテスト通知は400案内', r.status === 400);
+  check('画面: オン表示でも許可が無ければ押した時に許可を求める（オフにしない）',
+    appSrc.includes("Notification.permission === 'default'")
+    && appSrc.includes('enableNotifyWithPermission')
+    && appSrc.includes('await Notification.requestPermission()'));
+  check('画面: 購読してサーバーへ登録＋テスト通知',
+    appSrc.includes('pushManager.subscribe')
+    && appSrc.includes("post('/api/push/subscribe'")
+    && appSrc.includes("post('/api/push/test'"));
+  check('画面: iPhoneはホーム画面追加が要る旨を平易に案内',
+    appSrc.includes('ホーム画面に追加したWinnie.から開くと通知が来るよ'));
+  check('画面: 起動時に許可済み購読を登録し直す',
+    appSrc.includes('appReady.then') && appSrc.includes('ensurePushSubscription'));
+  check('SW: pushを受けて通知表示＋タップで開く',
+    swSrc.includes("addEventListener('push'") && swSrc.includes('showNotification')
+    && swSrc.includes('notificationclick'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {

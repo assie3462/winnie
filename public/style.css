@@ -98,6 +98,17 @@ h2 {
 }
 .logo { font-size: 26px; font-weight: 800; font-style: italic; color: var(--green-deep); letter-spacing: 0.5px; }
 .logo::after { content: " ♡"; color: var(--peach); font-style: normal; }
+/* ♡と閉じるボタンの間の【通知あり】（通知がある時だけ出る。タップでそのチャットへ） */
+.notice-badge {
+  flex: none; min-height: 44px; padding: 6px 8px; margin: 0 4px;
+  background: none; border: none; cursor: pointer;
+  color: var(--peach); font-size: 15px; font-weight: 800; letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+@media (max-width: 699px) {
+  .notice-badge { font-size: 14px; padding: 6px 2px; margin: 0 2px; }
+  .logo { font-size: 24px; }
+}
 
 main {
   flex: 1 1 auto; min-height: 0; width: 100%; max-width: 760px; margin: 0 auto;
@@ -126,13 +137,19 @@ main {
 /* 指定の紹介文：スマホ版は4行、PC版は改行なしで同じ文を出す。 */
 .mobile-only { display: none; }
 .pc-only { display: block; }
+/* PC版だけの改行（スマホ版では改行しない） */
+.pc-br { display: none; }
+@media (min-width: 700px) { .pc-br { display: inline; } }
+/* スマホ版だけの改行（PC版では改行しない） */
+.mobile-br { display: none; }
+@media (max-width: 699px) { .mobile-br { display: inline; } }
 @media (max-width: 699px) {
   .mobile-only { display: block; }
   .pc-only { display: none; }
   /* 指定の改行位置だけにする（各行の途中では折り返さない） */
   .intro-lines, .intro-lines p { white-space: nowrap; }
   .mascot-card .intro-lines .mascot-tagline { font-size: clamp(14px, 4.6vw, 16px); }
-  .mascot-card .intro-lines .mascot-sub { font-size: clamp(12px, 4vw, 14px); letter-spacing: -0.01em; }
+  .mascot-card .intro-lines .mascot-sub { font-size: clamp(12px, 4vw, 14px); letter-spacing: -0.01em; margin-top: 16px; }
   .about-text .intro-lines { font-size: clamp(13px, 4.35vw, 17px); letter-spacing: -0.01em; }
 }
 
@@ -246,6 +263,10 @@ select.input {
   padding: 14px; margin: 12px 0; box-shadow: var(--shadow);
 }
 .chat-title { font-weight: 800; color: var(--green-deep); margin-bottom: 8px; overflow-wrap: anywhere; }
+.chat-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.chat-head .chat-title { flex: 1 1 auto; min-width: 0; }
+.chat-head .talk-btn { flex: none; }
+.talk-btn:disabled { opacity: 0.65; }
 .messages { min-height: 200px; min-height: min(32dvh, 280px); max-height: 52vh; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
 .msg {
   max-width: 85%; padding: 9px 14px; align-self: flex-start;
@@ -425,6 +446,7 @@ img, video { max-width: 100%; }
   background: rgba(24, 44, 34, 0.97); border: 2px solid var(--mint-strong);
   border-radius: 22px; padding: 12px 14px; box-shadow: var(--shadow-lg);
 }
+.tappable { cursor: pointer; }
 .notice-text { font-weight: 800; color: var(--green-deep); overflow-wrap: anywhere; }
 .notice .row { margin: 8px 0 0; }
 
@@ -561,4 +583,12 @@ img, video { max-width: 100%; }
 .voice-seconds { font-size: 14px; opacity: 0.85; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .voice-call-btn.in-call, .voice-bars.playing i { animation: none; }
+}
+
+/* 【通知あり】が出てもスマホのヘッダーが崩れないよう最後に調整 */
+@media (max-width: 699px) {
+  .topbar { gap: 4px; }
+  .logo { font-size: 24px; white-space: nowrap; }
+  .notice-badge { font-size: 14px; padding: 6px 2px; margin: 0; }
+  #closeBtn { flex: none; padding: 10px 14px; }
 }

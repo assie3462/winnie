@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 47; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 57; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -60,7 +60,7 @@ async function api(path, opts = {}, retried = false) {
       loadProfile().catch(() => {});
       return result;
     }
-    const err = new Error(data.error || 'うまくいきませんでした。');
+    const err = new Error(data.error || 'うまくいかなかったよ。');
     err.status = res.status;
     throw err;
   }
@@ -207,7 +207,7 @@ for (const id of ['#myQr', '#rinrinQr']) {
   });
   img.addEventListener('load', () => { delete img.dataset.retried; });
 }
-const DEFAULT_ICON = 'icons/icon-192.webp?v=29';
+const DEFAULT_ICON = 'icons/icon-192.webp?v=70';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
@@ -225,7 +225,7 @@ $('#nameSave').addEventListener('click', async () => {
   try {
     myProfile = await post('/api/profile/name', { name: $('#nameInput').value || null });
     renderProfile();
-    alert('表示名を変更しました。');
+    alert('表示名を変えたよ。');
   } catch (e) { alert(e.message); }
 });
 $('#nameReset').addEventListener('click', async () => {
@@ -239,7 +239,7 @@ $('#iconInput').addEventListener('change', (ev) => {
   ev.target.value = '';
   if (!f) return;
   if (!/^image\/(png|jpeg|webp)$/.test(f.type)) {
-    alert('この画像は使えません。PNG・JPEG・WebPの画像を選んでください。');
+    alert('この画像は使えないよ。PNG・JPEG・WebPの画像を選んでね。');
     return;
   }
   /* スマホ写真は大きいので、512px以下に縮めてから送る（大きすぎて失敗しないように） */
@@ -257,7 +257,7 @@ $('#iconInput').addEventListener('change', (ev) => {
       renderProfile();
     } catch (e) { alert(e.message); }
   };
-  img.onerror = () => { URL.revokeObjectURL(url); alert('画像を読み取れませんでした。別の画像でお試しください。'); };
+  img.onerror = () => { URL.revokeObjectURL(url); alert('画像を読み取れなかったよ。別の画像で試してね。'); };
   img.src = url;
 });
 $('#iconDelete').addEventListener('click', async () => {
@@ -283,7 +283,7 @@ function loadJsQr() {
 async function scanWithCamera(videoEl, btnEl, onText, qrImgEl) {
   if (activeScanStop) { activeScanStop(); return; } // もう一度押すと止まります
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert('この端末ではカメラが使えません。コードの文字を入れてください。');
+    alert('この端末ではカメラが使えないよ。コードの文字を入れてね。');
     return;
   }
   /* カメラ映像はQRコード表示部分の枠の中で出します（2026-12-13 ユーザー指示）。
@@ -322,14 +322,14 @@ async function scanWithCamera(videoEl, btnEl, onText, qrImgEl) {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
   } catch {
     stop();
-    alert('カメラを使えませんでした。カメラの使用を許可するか、コードの文字を入れてください。');
+    alert('カメラを使えなかったよ。カメラの使用を許可するか、コードの文字を入れてね。');
     return;
   }
   if (stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
   const useDetector = 'BarcodeDetector' in window;
   if (!useDetector && !(await loadJsQr())) {
     stop();
-    alert('読み取りの準備ができませんでした。コードの文字を入れてください。');
+    alert('読み取りの準備ができなかったよ。コードの文字を入れてね。');
     return;
   }
   if (stopped) return;
@@ -344,7 +344,7 @@ async function scanWithCamera(videoEl, btnEl, onText, qrImgEl) {
   }
   if (!detector && !window.jsQR && !(await loadJsQr())) {
     stop();
-    alert('読み取りの準備ができませんでした。コードの文字を入れてください。');
+    alert('読み取りの準備ができなかったよ。コードの文字を入れてね。');
     return;
   }
   timer = setTimeout(stop, 60000);
@@ -376,7 +376,7 @@ $('#cameraBtn').addEventListener('click', (ev) => {
       $('#scanInput').value = text;
       doScan();
     } else {
-      $('#scanMsg').textContent = 'Winnie. のコードではありませんでした。お相手の画面のQRコードを読み取ってください。';
+      $('#scanMsg').textContent = 'Winnie. のコードじゃなかったよ。相手の画面のQRコードを読み取ってね。';
     }
   }, $('#myQr'));
 });
@@ -402,13 +402,13 @@ async function doScanInner(v) {
   /* 選択画面を出す前に相手がいるか確認します（4桁コード等の補正はサーバー側）。
      見つからないときは選択画面を出さず、入力し直せる状態に戻します。 */
   hideScanChoice();
-  $('#scanMsg').textContent = '相手を探しています…';
+  $('#scanMsg').textContent = '相手を探してるよ…';
   try {
     const r = await post('/api/qr/scan', { payload: v, preview: true });
     pendingScan = { payload: v, result: null };
     $('#choiceGroup').classList.add('hidden');
     $('#scanChoice').classList.remove('hidden');
-    $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。どちらでお話ししますか？`;
+    $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。どっちでお話しする？`;
     $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (e) {
     hideScanChoice();
@@ -439,7 +439,7 @@ async function runExchange(choice) {
   return pendingScan.result;
 }
 function exchangeWaitMsg(r) {
-  $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。お相手にもあなたのコードを読み取ってもらうと交換が成立します。成立したら、もう一度選んでください。`;
+  $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取ったよ。相手にもあなたのコードを読み取ってもらうと交換できるよ。できたら、もう一度選んでね。`;
 }
 $('#choiceRonron').addEventListener('click', async () => {
   try {
@@ -449,7 +449,7 @@ $('#choiceRonron').addEventListener('click', async () => {
     const partner = r.partner;
     hideScanChoice();
     $('#scanInput').value = '';
-    $('#scanMsg').textContent = `${partner.label} さんと交換が成立しました。`;
+    $('#scanMsg').textContent = `${partner.label} さんと交換できたよ。`;
     showView('ronron');
     createChat($('#ronronChat'), 'pair', partner.publicId, partner.label + ' さん');
   } catch (e) { hideScanChoice(); $('#scanMsg').textContent = e.message; }
@@ -459,12 +459,12 @@ $('#choiceRenren').addEventListener('click', async () => {
     const r = await runExchange('renren');
     if (!r) return;
     if (!r.established) { exchangeWaitMsg(r); return; }
-    $('#scanMsg').textContent = `${r.partner.label} さんと交換が成立しました。招待するグループを選んでください。`;
+    $('#scanMsg').textContent = `${r.partner.label} さんと交換できたよ。招待するグループを選んでね。`;
     const g = await api('/api/groups/mine');
     const list = $('#choiceGroupList');
     list.innerHTML = '';
     if (!g.groups.length) {
-      list.innerHTML = '<div class="small-note">グループはまだありません。下で新しく作れます。</div>';
+      list.innerHTML = '<div class="small-note">グループはまだないよ。下で新しく作れるよ。</div>';
     }
     g.groups.forEach((gr) => {
       const btn = document.createElement('button');
@@ -483,14 +483,14 @@ async function inviteToGroup(groupId, groupName) {
     await post('/api/groups/invite', { groupId, publicId: partner.publicId });
     hideScanChoice();
     $('#scanInput').value = '';
-    $('#scanMsg').textContent = `${partner.label} さんを「${groupName}」に招待しました。`;
+    $('#scanMsg').textContent = `${partner.label} さんを「${groupName}」に招待したよ。`;
     showView('renren');
     createChat($('#renrenChat'), 'group', String(groupId), groupName);
   } catch (e) { $('#scanMsg').textContent = e.message; }
 }
 $('#choiceGroupCreate').addEventListener('click', async () => {
   const name = $('#choiceGroupName').value.trim();
-  if (!name) { $('#scanMsg').textContent = '新しいグループの名前を入れてください。'; return; }
+  if (!name) { $('#scanMsg').textContent = '新しいグループの名前を入れてね。'; return; }
   try {
     const g = await post('/api/groups/create', { name });
     $('#choiceGroupName').value = '';
@@ -522,12 +522,12 @@ async function loadBlocks() {
 
 /* ---------- ホームのルームカード ---------- */
 const ROOM_CARDS = [
-  ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームです。コードかQRコードで招待できます。'],
-  ['renren', 'れんれんルーム', 'コードが一致したら入れるグループです。'],
-  ['runrun', 'るんるんルーム', '前に話した人を優先して探す1対1です。名前は固定です。'],
-  ['ranran', 'らんらんルーム', 'SNSでログイン認証を完了された方だけが入れます。'],
-  ['ronron', 'ろんろんルーム', 'コードが一致した方と1対1でお話しできます。'],
-  ['board', '名無しさんルーム', '匿名の掲示板です。'],
+  ['rinrin', 'りんりんルーム', '使い捨て 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。'],
+  ['renren', 'れんれんルーム', '４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。'],
+  ['runrun', 'るんるんルーム', '前に話した人を優先して探す<br>1 ON 1 だよ。名前は固定だよ。'],
+  ['ranran', 'らんらんルーム', '<span class="pc-only">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。</span><span class="mobile-only">SNSでログイン認証した人だけで、お話しできるルームになっているよ。</span>'],
+  ['ronron', 'ろんろんルーム', '４桁のコードが合った人と<br>1 ON 1 で、お話しできるよ。'],
+  ['board', '名無しさんルーム', '匿名の掲示板だよ。'],
 ];
 function renderRoomCards() {
   const wrap = $('#roomCards');
@@ -540,7 +540,7 @@ function renderRoomCards() {
     d.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showView(view); }
     });
-    d.innerHTML = `<div class="room-name">${name}</div><div class="room-desc">${desc}</div>`;
+    d.innerHTML = `<div class="room-name">${name}</div>` + (desc ? `<div class="room-desc">${desc}</div>` : '');
     d.addEventListener('click', () => showView(view));
     wrap.appendChild(d);
   });
@@ -576,7 +576,7 @@ let pendingSend = null;
 function confirmSend(text, doSend) {
   const kind = looksPersonal(text);
   if (!kind) { doSend(); return; }
-  $('#warnText').textContent = `文章の中に${kind}が含まれているようです。このまま送ってもよろしいですか？`;
+  $('#warnText').textContent = `文章の中に${kind}が入ってるみたい。このまま送ってもいい？`;
   pendingSend = doSend;
   $('#warnModal').classList.remove('hidden');
 }
@@ -590,6 +590,35 @@ $('#warnCancel').addEventListener('click', () => {
   pendingSend = null;
 });
 
+/* ---------- 「お話しする」ボタン ----------
+ * 押すと相手に通知が届き、相手が通知をタップするとそのチャットがすぐ開きます。
+ * 一覧から押した時は、自分のチャットもそのまま開きます（onOpen）。
+ * 連打防止のため、知らせた後は30秒ほど押せなくします（サーバー側でも制限）。 */
+function talkButton(type, id, onOpen) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn small talk-btn';
+  btn.textContent = 'お話しする';
+  btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '知らせてるよ…';
+    try {
+      await post('/api/talk', { type, id: String(id) });
+      btn.textContent = '知らせたよ';
+      if (onOpen) onOpen();
+      setTimeout(() => { btn.disabled = false; btn.textContent = 'お話しする'; }, 30000);
+    } catch (e) {
+      /* 少し前に知らせた場合（429）も、自分のチャットは開けるようにする */
+      if (e.status === 429 && onOpen) onOpen();
+      alert(e.message);
+      btn.disabled = false;
+      btn.textContent = 'お話しする';
+    }
+  });
+  return btn;
+}
+
 /* ---------- チャット共通 ---------- */
 function createChat(container, type, id, title) {
   const key = type + ':' + id;
@@ -601,21 +630,23 @@ function createChat(container, type, id, title) {
   const box = document.createElement('div');
   box.className = 'chat';
   const voiceOk = ['room', 'group', 'match', 'pair', 'ranran'].includes(type); // 掲示板以外すべて
+  const talkOk = ['room', 'group', 'match', 'pair'].includes(type); // 相手がいる場所だけ（掲示板・らんらん除く）
   box.innerHTML = `
-    <div class="chat-title"></div>
+    <div class="chat-head"><div class="chat-title"></div></div>
     <div class="messages"></div>
     <form class="chat-form">
-      <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
+      <input class="input" type="text" maxlength="1000" placeholder="メッセージ、書いてね！">
       ${voiceOk ? '<button type="button" class="voice-call-btn" aria-label="音声チャットを始める">音声</button>' : ''}
-      <button class="btn" type="submit">送る</button>
+      <button class="btn" type="submit">送信</button>
     </form>
     ${voiceOk ? `<div class="voice-inline">
       <span class="voice-wave hidden" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-      <span class="voice-status">音声ボタンで通話っぽく話せます。話し終わると自動で届きます。</span>
+      <span class="voice-status">音声ボタンで通話っぽく話せます。<br>話し終わると自動で届きます。</span>
       <button type="button" class="btn small voice-retry hidden">もう一度送る</button>
     </div>` : ''}`;
   let voicePanel = null;
   box.querySelector('.chat-title').textContent = title;
+  if (talkOk) box.querySelector('.chat-head').appendChild(talkButton(type, id));
   container.appendChild(box);
   if (voiceOk) voicePanel = setupVoicePanel(box, type, id, {
     refresh: () => refresh(),
@@ -703,7 +734,7 @@ document.addEventListener('visibilitychange', () => {
 
 
 /* ---------- 音声チャット（別画面なし・チャット画面のまま） ----------
- * 音声ボタン（送るの左）を押すとその場で始まり、話し終わると自動で届きます。
+ * 音声ボタン（送信の左）を押すとその場で始まり、話し終わると自動で届きます。
  * もう一度押すと終わります。相手も音声中なら、届いた声が自動で流れます。 */
 let playingAudio = null; // { id, el, btn }
 function stopPlayingAudio() {
@@ -725,7 +756,7 @@ async function togglePlayAudio(m, btn) {
     const headers = { 'x-device-id': deviceId };
     if (deviceToken) headers['x-device-token'] = deviceToken;
     const res = await fetch(`/api/messages/${m.id}/audio`, { headers });
-    if (!res.ok) throw new Error('音声を聞けませんでした。');
+    if (!res.ok) throw new Error('音声を聞けなかったよ。');
     const url = URL.createObjectURL(await res.blob());
     const el = new Audio(url);
     playingAudio = { id: m.id, el, btn };
@@ -739,8 +770,8 @@ async function togglePlayAudio(m, btn) {
   } catch (e) {
     btn.textContent = '▶';
     alert(e && e.name === 'NotSupportedError'
-      ? 'この端末ではこの音声を再生できませんでした。相手の方に、もう一度話してもらってください。'
-      : (e.message || '音声を聞けませんでした。'));
+      ? 'この端末ではこの音声を再生できなかったよ。相手の人に、もう一度話してもらってね。'
+      : (e.message || '音声を聞けなかったよ。'));
   }
 }
 async function blobToBase64(blob) {
@@ -779,13 +810,13 @@ function setupVoicePanel(box, type, id, hooks) {
   if (!supported) {
     callBtn.disabled = true;
     callBtn.classList.add('unsupported');
-    status.textContent = 'この端末では音声は使えません。文字で送ってください。';
+    status.textContent = 'この端末では音声は使えないよ。文字で送ってね。';
     return { onNewMessages() {}, endCall() {} };
   }
   function idleStatus() {
     if (!callActive) return;
-    if (playingCall) status.textContent = '相手の声が流れています…';
-    else status.textContent = '聞いています…（音声ボタンで終わります）';
+    if (playingCall) status.textContent = '相手の声が流れてるよ…';
+    else status.textContent = '聞いてるよ…（音声ボタンで終わるよ）';
   }
   function pickMime() {
     const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
@@ -810,7 +841,7 @@ function setupVoicePanel(box, type, id, hooks) {
   }
   async function sendSegment(seg, isRetry) {
     try {
-      if (callActive && !playingCall) status.textContent = '声を届けています…';
+      if (callActive && !playingCall) status.textContent = '声を届けてるよ…';
       const audioBase64 = await blobToBase64(seg.blob);
       await post('/api/messages', {
         type, id, audioBase64, audioMime: seg.blob.type || '', audioSeconds: seg.seconds, voiceCall: true,
@@ -826,7 +857,7 @@ function setupVoicePanel(box, type, id, hooks) {
       }
       pendingRetry = seg;
       retryBtn.classList.remove('hidden');
-      status.textContent = `送れませんでした（${e.message || '通信の調子が悪いようです'}）。「もう一度送る」を押してください。通話は続けられます。`;
+      status.textContent = `送れなかったよ（${e.message || '通信の調子が悪いみたい'}）。「もう一度送る」を押してね。通話は続けられるよ。`;
     }
   }
   function queueSegment(blob, seconds) {
@@ -837,7 +868,7 @@ function setupVoicePanel(box, type, id, hooks) {
   function startSegment() {
     if (!callActive || !stream) return;
     recorder = makeRecorder();
-    if (!recorder) { status.textContent = 'この端末では音声は使えません。文字で送ってください。'; endCall(true); return; }
+    if (!recorder) { status.textContent = 'この端末では音声は使えないよ。文字で送ってね。'; endCall(true); return; }
     chunks = []; speechSeen = false; segStart = Date.now(); lastSpeechAt = segStart;
     recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size) chunks.push(e.data); });
     recorder.addEventListener('stop', () => {
@@ -885,7 +916,7 @@ function setupVoicePanel(box, type, id, hooks) {
       });
       URL.revokeObjectURL(url);
     } catch {
-      status.textContent = '相手の声が届きました。下の▶ボタンで聞いてください。';
+      status.textContent = '相手の声が届いたよ。下の▶ボタンで聞いてね。';
     } finally {
       playingCall = false;
       inline.classList.remove('speaking');
@@ -911,7 +942,7 @@ function setupVoicePanel(box, type, id, hooks) {
     } catch {
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
       catch {
-        status.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
+        status.textContent = 'マイクが使えないよ。ブラウザの設定でマイクを許可してね。文字でも送れるよ。';
         return;
       }
     }
@@ -964,14 +995,14 @@ function setupVoicePanel(box, type, id, hooks) {
     callBtn.textContent = '音声';
     callBtn.setAttribute('aria-label', '音声チャットを始める');
     setBars(0.18);
-    if (wasActive && !silent) status.textContent = '通話を終わりました。音声ボタンでまた話せます。';
+    if (wasActive && !silent) status.textContent = '通話を終わったよ。音声ボタンでまた話せるよ。';
   }
   callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); });
   retryBtn.addEventListener('click', () => {
     if (!pendingRetry) return;
     const seg = pendingRetry; pendingRetry = null;
     retryBtn.classList.add('hidden');
-    status.textContent = 'もう一度送っています…';
+    status.textContent = 'もう一度送ってるよ…';
     sendChain = sendChain.then(() => sendSegment(seg, false)).catch(() => {});
   });
   return { onNewMessages, endCall };
@@ -1021,7 +1052,7 @@ function renderMessage(m, refresh, type) {
     const del = document.createElement('button');
     del.textContent = '消す';
     del.addEventListener('click', async () => {
-      if (!confirm('この投稿を消しますか？')) return;
+      if (!confirm('この投稿を消す？')) return;
       try { await post('/api/messages/delete', { messageId: m.id }); refresh(); } catch (e) { alert(e.message); }
     });
     tools.appendChild(del);
@@ -1030,15 +1061,15 @@ function renderMessage(m, refresh, type) {
     const rep = document.createElement('button');
     rep.textContent = '通報する';
     rep.addEventListener('click', async () => {
-      if (!confirm('この投稿を通報しますか？')) return;
-      try { await post('/api/report', { messageId: m.id }); alert('通報しました。ありがとうございました。'); refresh(); } catch (e) { alert(e.message); }
+      if (!confirm('この投稿を通報する？')) return;
+      try { await post('/api/report', { messageId: m.id }); alert('通報したよ。ありがとう！'); refresh(); } catch (e) { alert(e.message); }
     });
     tools.appendChild(rep);
     const blk = document.createElement('button');
     blk.textContent = 'ブロックする';
     blk.addEventListener('click', async () => {
-      if (!confirm('この方をブロックしますか？')) return;
-      try { await post('/api/block', { publicId: m.senderPublic }); alert('ブロックしました。'); loadBlocks(); refresh(); } catch (e) { alert(e.message); }
+      if (!confirm('この人をブロックする？')) return;
+      try { await post('/api/block', { publicId: m.senderPublic }); alert('ブロックしたよ。'); loadBlocks(); refresh(); } catch (e) { alert(e.message); }
     });
     tools.appendChild(blk);
   }
@@ -1069,7 +1100,7 @@ $('#rinrinCamera').addEventListener('click', (ev) => {
       $('#scanInput').value = text;
       doScan();
     } else {
-      alert('りんりんルームの招待コードではありませんでした。お相手の招待QRコードを読み取ってください。');
+      alert('りんりんルームの招待コードじゃなかったよ。相手の招待QRコードを読み取ってね。');
     }
   }, $('#rinrinQr'));
 });
@@ -1088,9 +1119,9 @@ function openRinrin(roomId, code) {
   const chatEl = $('#rinrinChat .chat');
   const closeBtn = document.createElement('button');
   closeBtn.className = 'btn ghost small';
-  closeBtn.textContent = 'ルームを閉じる（作った方だけ）';
+  closeBtn.textContent = 'ルームを閉じる（作った人だけ）';
   closeBtn.addEventListener('click', async () => {
-    if (!confirm('ルームを閉じると、会話はすべて消えます。よろしいですか？')) return;
+    if (!confirm('ルームを閉じると、会話はぜんぶ消えるよ。いい？')) return;
     try {
       await post('/api/rinrin/close', { roomId });
       stopChat(key);
@@ -1101,9 +1132,9 @@ function openRinrin(roomId, code) {
   chatEl.appendChild(closeBtn);
   const leaveBtn = document.createElement('button');
   leaveBtn.className = 'btn ghost small';
-  leaveBtn.textContent = 'ルームから出る（入った方だけ）';
+  leaveBtn.textContent = 'ルームから出る（入った人だけ）';
   leaveBtn.addEventListener('click', async () => {
-    if (!confirm('このルームから出ますか？')) return;
+    if (!confirm('このルームから出る？')) return;
     try {
       await post('/api/rinrin/leave', { roomId });
       stopChat(key);
@@ -1112,6 +1143,15 @@ function openRinrin(roomId, code) {
     } catch (e) { alert(e.message); }
   });
   chatEl.appendChild(leaveBtn);
+}
+/* 一覧の行をタップしたらチャットが開く（「開く」ボタンは置かない）。
+   行の中のボタン・選択欄を押した時は開かない。 */
+function rowTap(el, fn) {
+  el.classList.add('tappable');
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('button, select, input, a, textarea')) return;
+    fn();
+  });
 }
 async function loadRinrinMine() {
   try {
@@ -1122,11 +1162,8 @@ async function loadRinrinMine() {
       const d = document.createElement('div');
       d.className = 'room-item';
       d.innerHTML = `<span class="t">コード：${room.code}</span> `;
-      const btn = document.createElement('button');
-      btn.className = 'btn ghost small';
-      btn.textContent = '開く';
-      btn.addEventListener('click', () => openRinrin(room.roomId, room.code));
-      d.appendChild(btn);
+      d.appendChild(talkButton('room', room.roomId, () => openRinrin(room.roomId, room.code)));
+      rowTap(d, () => openRinrin(room.roomId, room.code));
       wrap.appendChild(d);
     });
   } catch {}
@@ -1141,7 +1178,7 @@ $('#renrenCreate').addEventListener('click', (ev) => busy(ev.currentTarget, asyn
     $('#renrenName').value = '';
     await loadGroups();
     createChat($('#renrenChat'), 'group', String(g.groupId), g.name);
-    if (g.code) alert(`グループを作りました。コードは「${g.code}」です。お相手に伝えてください。`);
+    if (g.code) alert(`グループを作ったよ。コードは「${g.code}」だよ。相手に伝えてね。`);
   } catch (e) { alert(e.message); }
 }));
 $('#renrenJoin').addEventListener('click', async () => {
@@ -1159,7 +1196,7 @@ async function loadGroups() {
     const [g, p] = await Promise.all([api('/api/groups/mine'), api('/api/pairs')]);
     const wrap = $('#renrenList');
     wrap.innerHTML = '';
-    if (!g.groups.length) wrap.innerHTML = '<div class="small-note">グループはまだありません。</div>';
+    if (!g.groups.length) wrap.innerHTML = '<div class="small-note">グループはまだないよ。</div>';
     g.groups.forEach((gr) => {
       const d = document.createElement('div');
       d.className = 'group-item';
@@ -1170,21 +1207,19 @@ async function loadGroups() {
       if (gr.code) {
         const codeLine = document.createElement('div');
         codeLine.className = 'small-note';
-        codeLine.textContent = `コード：${gr.code}（お相手に伝えると、コードで入れます）`;
+        codeLine.textContent = `コード：${gr.code}（相手に伝えると、コードで入れるよ）`;
         d.appendChild(codeLine);
       }
       const row = document.createElement('div');
       row.className = 'row wrap';
-      const open = document.createElement('button');
-      open.className = 'btn ghost small';
-      open.textContent = '開く';
-      open.addEventListener('click', () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name));
-      row.appendChild(open);
+      const openGroup = () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name);
+      row.appendChild(talkButton('group', gr.groupId, openGroup));
+      rowTap(d, openGroup);
       const leave = document.createElement('button');
       leave.className = 'btn ghost small';
       leave.textContent = 'グループから出る';
       leave.addEventListener('click', async () => {
-        if (!confirm(`「${gr.name}」から出ますか？`)) return;
+        if (!confirm(`「${gr.name}」から出る？`)) return;
         try {
           await post('/api/groups/leave', { groupId: gr.groupId });
           stopChat('group:' + gr.groupId);
@@ -1205,7 +1240,7 @@ async function loadGroups() {
         inv.className = 'btn ghost small';
         inv.textContent = '招待する';
         inv.addEventListener('click', async () => {
-          try { await post('/api/groups/invite', { groupId: gr.groupId, publicId: sel.value }); alert('招待しました。'); loadGroups(); }
+          try { await post('/api/groups/invite', { groupId: gr.groupId, publicId: sel.value }); alert('招待したよ。'); loadGroups(); }
           catch (e) { alert(e.message); }
         });
         row.appendChild(sel); row.appendChild(inv);
@@ -1236,7 +1271,7 @@ async function loadRunrunHistory() {
       const row = document.createElement('div');
       row.className = 'row wrap history-row';
       const name = document.createElement('span');
-      name.textContent = h.fixedId + (h.waiting ? '（今、探しています）' : '');
+      name.textContent = h.fixedId + (h.waiting ? '（今、探してるよ）' : '');
       const b = document.createElement('button');
       b.className = 'btn ghost small';
       b.textContent = 'この人を探す';
@@ -1257,7 +1292,7 @@ function runrunMatched(r) {
   runrunMatchId = r.matchId;
   runrunPartnerId = r.partnerId || null;
   $('#runrunStatus').textContent = r.fromHistory
-    ? '前に話した方とつながりました。' : 'お相手が見つかりました。';
+    ? '前に話した人とつながったよ。' : '相手が見つかったよ。';
   $('#runrunNext').classList.remove('hidden');
   $('#runrunEnd').classList.remove('hidden');
   $('#view-runrun').classList.add('chatting');
@@ -1274,7 +1309,7 @@ async function startRunrun(opts) {
       runrunMatched(r);
     } else {
       $('#runrunStatus').textContent = runrunOpts.preferId
-        ? 'その方を探しています。来たらつながります…' : 'お相手を探しています…';
+        ? 'その人を探してるよ。来たらつながるよ…' : '相手を探してるよ…';
       $('#runrunEnd').classList.remove('hidden');
       clearInterval(runrunPoll);
       runrunPoll = setInterval(async () => {
@@ -1323,9 +1358,9 @@ function renderProviders() {
   });
 }
 $('#ranranLoginBtn').addEventListener('click', async () => {
-  if (!ranranProvider) { alert('ログイン方法を選んでください。'); return; }
+  if (!ranranProvider) { alert('ログイン方法を選んでね。'); return; }
   const externalId = $('#ranranId').value.trim();
-  if (!externalId) { alert('IDを入れてください。'); return; }
+  if (!externalId) { alert('IDを入れてね。'); return; }
   try {
     await post('/api/ranran/login', { provider: ranranProvider, externalId });
     loadRanran();
@@ -1344,7 +1379,7 @@ async function loadRanran() {
     $('#ranranLogin').classList.toggle('hidden', s.loggedIn);
     $('#ranranMain').classList.toggle('hidden', !s.loggedIn);
     if (s.loggedIn) {
-      $('#ranranStatus').textContent = `${s.provider}でログイン中です。`;
+      $('#ranranStatus').textContent = `${s.provider}でログイン中だよ。`;
       if (!chats['ranran:main']) createChat($('#ranranChat'), 'ranran', 'main', 'らんらんルーム');
     }
   } catch {}
@@ -1357,7 +1392,7 @@ async function loadPairs() {
     const wrap = $('#pairList');
     wrap.innerHTML = '';
     if (!r.pairs.length) {
-      wrap.innerHTML = '<div class="small-note">まだコードが一致した方はいません。ホームでお相手のコードを読み取ってください。</div>';
+      wrap.innerHTML = '<div class="small-note">まだコードが合った人はいないよ。ホームで相手のコードを読み取ってね。</div>';
       return;
     }
     r.pairs.slice(0, 3).forEach((p) => {
@@ -1365,11 +1400,11 @@ async function loadPairs() {
       d.className = 'pair-item row wrap';
       const name = document.createElement('span');
       name.textContent = p.label;
-      const btn = document.createElement('button');
-      btn.className = 'btn ghost small';
-      btn.textContent = 'お話しする';
-      btn.addEventListener('click', () => createChat($('#ronronChat'), 'pair', p.publicId, p.label + ' さん'));
-      d.appendChild(name); d.appendChild(btn);
+      const open = () => createChat($('#ronronChat'), 'pair', p.publicId, p.label + ' さん');
+      /* 「お話しする」で相手に通知が行き、自分のチャットも開きます */
+      d.appendChild(name);
+      d.appendChild(talkButton('pair', p.publicId, open));
+      rowTap(d, open);
       wrap.appendChild(d);
     });
   } catch {}
@@ -1419,7 +1454,7 @@ async function loadThreads() {
     const r = await api(`/api/board/threads?category=${encodeURIComponent(cat)}&q=${encodeURIComponent(q)}`);
     const wrap = $('#threadList');
     wrap.innerHTML = '';
-    if (!r.threads.length) { wrap.innerHTML = '<div class="small-note">書き込みはまだありません。</div>'; return; }
+    if (!r.threads.length) { wrap.innerHTML = '<div class="small-note">書き込みはまだないよ。</div>'; return; }
     r.threads.forEach((t) => {
       const d = document.createElement('div');
       d.className = 'thread-item';
@@ -1430,11 +1465,8 @@ async function loadThreads() {
       const meta = document.createElement('div');
       meta.className = 'small-note';
       meta.textContent = `${t.label} ・ 返信 ${t.replyCount} 件`;
-      const btn = document.createElement('button');
-      btn.className = 'btn ghost small';
-      btn.textContent = '開く';
-      btn.addEventListener('click', () => openThread(t.id, t.title));
-      d.appendChild(head); d.appendChild(meta); d.appendChild(btn);
+      d.appendChild(head); d.appendChild(meta);
+      rowTap(d, () => openThread(t.id, t.title));
       wrap.appendChild(d);
     });
   } catch {}
@@ -1456,16 +1488,21 @@ const lastNoticeAt = {}; // 同じ場所の新着通知を短時間に繰り返�
 function noticeText(ev) {
   const who = `${ev.actorLabel} さん`;
   switch (ev.type) {
-    case 'exchange': return `${who}とつながりました。`;
-    case 'group_invite': return `${who}に「${ev.refName || 'グループ'}」へ招待されました。`;
-    case 'group_join': return `${who}が「${ev.refName || 'グループ'}」に入りました。`;
-    case 'rinrin_join': return `${who}がりんりんルームに入りました。`;
-    case 'message': return `${who}から新しいメッセージが届きました。`;
-    default: return '新しいお知らせがあります。';
+    case 'exchange': return `${who}とつながったよ。`;
+    case 'group_invite': return `${who}に「${ev.refName || 'グループ'}」へ招待されたよ。`;
+    case 'group_join': return `${who}が「${ev.refName || 'グループ'}」に入ったよ。`;
+    case 'rinrin_join': return `${who}がりんりんルームに入ったよ。`;
+    case 'message': return `${who}から新しいメッセージが届いたよ。`;
+    case 'talk': return ev.refName && String(ev.refId || '').startsWith('group:')
+      ? `${who}が「${ev.refName}」でお話ししたいみたい。タップするとチャットが開くよ。`
+      : `${who}がお話ししたいみたい。タップするとチャットが開くよ。`;
+    default: return '新しいお知らせがあるよ。';
   }
 }
 function openFromNotice(ev) {
-  if (ev.type === 'exchange') {
+  if (ev.type === 'exchange' && ev.refName === 'renren') {
+    showView('renren');
+  } else if (ev.type === 'exchange') {
     showView('ronron');
     createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん');
   } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
@@ -1475,7 +1512,8 @@ function openFromNotice(ev) {
     showView('rinrin');
     openRinrin(Number(ev.refId), ev.refName || '');
     loadRinrinMine();
-  } else if (ev.type === 'message') {
+  } else if (ev.type === 'message' || ev.type === 'talk') {
+    /* 「お話しする」通知も、タップしたらすぐにそのチャットルームを開く */
     const [kind, id] = String(ev.refId || '').split(/:(.+)/);
     if (kind === 'room') { showView('rinrin'); openRinrin(Number(id), ev.refName || ''); }
     else if (kind === 'group') { showView('renren'); createChat($('#renrenChat'), 'group', id, ev.refName || 'グループ'); }
@@ -1483,7 +1521,7 @@ function openFromNotice(ev) {
     else if (kind === 'match') {
       showView('runrun');
       runrunMatchId = Number(id) || null;
-      $('#runrunStatus').textContent = 'お相手が見つかりました。';
+      $('#runrunStatus').textContent = '相手が見つかったよ。';
       $('#runrunNext').classList.remove('hidden');
       $('#runrunEnd').classList.remove('hidden');
       $('#view-runrun').classList.add('chatting');
@@ -1494,7 +1532,12 @@ function openFromNotice(ev) {
 function browserNotify(ev, text) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (!document.hidden) return; // 見えている時は上部バーで足ります
-  const opts = { body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=29' };
+  /* タップしたらすぐそのチャットが開くよう、開く場所を通知に持たせます */
+  const slim = { type: ev.type, refId: ev.refId, refName: ev.refName, actorPublic: ev.actorPublic, actorLabel: ev.actorLabel };
+  const opts = {
+    body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=70',
+    data: { ev: slim, url: './#notice=' + encodeURIComponent(JSON.stringify(slim)) },
+  };
   const reg = window.__winnieSwRegistration;
   if (reg && reg.showNotification) {
     reg.showNotification('Winnie.', opts).catch(() => {});
@@ -1506,6 +1549,29 @@ function browserNotify(ev, text) {
   }
 }
 function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
+/* ブラウザ通知をタップした時（Service Worker経由）も、すぐそのチャットを開く */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'winnie-open-notice' && e.data.ev) {
+      prepareAutoOpenSurface();
+      openFromNotice(e.data.ev);
+    }
+    if (e.data && e.data.type === 'winnie-push-resubscribe'
+        && notifyEnabled() && typeof ensurePushSubscription === 'function') {
+      ensurePushSubscription().then(() => refreshNotifyBtn());
+    }
+  });
+}
+/* 通知タップで新しく開かれた時（#notice=…）は、起動後にそのチャットを開く */
+function openNoticeFromHash() {
+  const m = String(location.hash || '').match(/^#notice=(.+)$/);
+  if (!m) return;
+  try {
+    const ev = JSON.parse(decodeURIComponent(m[1]));
+    history.replaceState(null, '', location.pathname + location.search);
+    if (ev && ev.type) { prepareAutoOpenSurface(); openFromNotice(ev); }
+  } catch {}
+}
 /* ---------- 受け取った側をすぐチャット画面へ ----------
  * 相手がろんろん／れんれんを選んだら、ボタン待ちにせずそのチャットを開きます。
  * 入力途中・別のチャット表示中・他ルーム表示中でも切り替えます
@@ -1516,16 +1582,19 @@ function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
 let pendingAutoOpen = null;
 function autoOpenTarget(ev) {
   /* 旧い画面から読み取られた場合（選んだルームが付いていない exchange）も
-     ろんろんとして開きます。後かられんれん招待が来ればそちらへ切り替わります。 */
-  if (ev.type === 'exchange') return 'pair:' + ev.actorPublic;
+     ろんろんとして開きます。後かられんれん招待が来ればそちらへ切り替わります。
+     れんれん選択の時点でも、受け取った側をすぐれんれん画面へ切り替えます。 */
+  if (ev.type === 'exchange') return ev.refName === 'renren' ? 'renren:' + ev.actorPublic : 'pair:' + ev.actorPublic;
   if (ev.type === 'group_invite' || ev.type === 'group_join') return 'group:' + ev.refId;
+  if (ev.type === 'rinrin_join') return 'room:' + ev.refId;
   return null;
 }
 function isFreshAutoOpen(ev, nowMs) {
-  /* 何時間も前の出来事で急に画面が飛ばないよう、自動切替は10分以内のものだけ。
+  /* 何時間も前の出来事で急に画面が飛ばないよう、自動切替は30分以内のものだけ。
      古いものはお知らせバーで知らせます。時刻が無いものは新しいものとして扱います。 */
   if (!ev.createdAt) return true;
-  return (nowMs || Date.now()) - ev.createdAt < 10 * 60 * 1000;
+  const age = (nowMs || Date.now()) - ev.createdAt;
+  return age < 30 * 60 * 1000; // 端末の時計が少しずれていても開く（未来時刻も可）
 }
 function prepareAutoOpenSurface() {
   /* 起動画像・閉じる画像・紹介ページ・カメラが前に出ていても、チャットが見える状態にする */
@@ -1535,23 +1604,55 @@ function prepareAutoOpenSurface() {
   $('#aboutOverlay').classList.add('hidden');
   if (typeof activeScanStop !== 'undefined' && activeScanStop) activeScanStop();
 }
-function tryAutoOpen(ev) {
+function autoOpenVisible(ev) {
+  /* 切り替えたつもりで見えていない、を防ぐため表示状態まで確かめる */
+  const view = ev.type === 'exchange' && ev.refName === 'renren' ? 'renren'
+    : ev.type === 'exchange' ? 'ronron'
+    : (ev.type === 'group_invite' || ev.type === 'group_join') ? 'renren'
+    : ev.type === 'rinrin_join' ? 'rinrin' : null;
+  if (!view || activeView !== view) return false;
+  const el = $('#view-' + view);
+  if (!el || el.classList.contains('hidden')) return false;
+  if (view === 'renren' && ev.type === 'exchange') return true; // 招待待ち画面
+  const chatEl = view === 'ronron' ? $('#ronronChat') : view === 'renren' ? $('#renrenChat') : $('#rinrinChat');
+  return !!(chatEl && chatEl.querySelector('.chat'));
+}
+function tryAutoOpen(ev, force) {
   const targetKey = autoOpenTarget(ev);
-  if (!targetKey || !isFreshAutoOpen(ev)) return false;
+  if (!targetKey || (!force && !isFreshAutoOpen(ev))) return false;
   if (document.hidden) { pendingAutoOpen = ev; return true; }
   prepareAutoOpenSurface();
   openFromNotice(ev);
+  if (!autoOpenVisible(ev)) throw new Error('auto-open not visible');
   pendingAutoOpen = null;
+  if (pendingNoticeEv && pendingNoticeEv.id === ev.id) setNoticeBadge(null);
+  if (ev.id != null) store.set('winnie_opened_event', String(ev.id));
   return true;
 }
 function retryPendingAutoOpen() {
   if (!pendingAutoOpen || document.hidden) return;
   const ev = pendingAutoOpen;
   try {
-    if (tryAutoOpen(ev)) return;
+    /* 画面が見えていない間に受け取った分は、戻ってきたら古くても必ず開く */
+    if (tryAutoOpen(ev, true)) return;
   } catch {}
   pendingAutoOpen = ev; // 失敗したら次の確認でまた開く
 }
+/* ヘッダーの【通知あり】：まだ開いていない通知がある時だけ、♡と閉じるの間に出す。
+ * タップしたらその通知のチャットがすぐ開く。開いたら／閉じたら消える。 */
+let pendingNoticeEv = null;
+function setNoticeBadge(ev) {
+  pendingNoticeEv = ev || null;
+  const b = $('#noticeBadge');
+  if (b) b.classList.toggle('hidden', !pendingNoticeEv);
+}
+$('#noticeBadge').addEventListener('click', () => {
+  const ev = pendingNoticeEv;
+  setNoticeBadge(null);
+  if (!ev) return;
+  prepareAutoOpenSurface();
+  openFromNotice(ev);
+});
 function showNotice(ev) {
   const text = noticeText(ev);
   /* ろんろん／れんれんは、まず自動でチャット画面へ（通知オフでも切り替える） */
@@ -1566,14 +1667,41 @@ function showNotice(ev) {
     return;
   }
   browserNotify(ev, text);
+  if (autoOpened && document.hidden) setNoticeBadge(ev);
   if (autoOpened && !document.hidden) {
-    /* チャットへ切り替わったのでバーは出さない。一覧だけ新しくする */
+    /* 切り替わったことが分かるよう、短いお知らせを出して自動で消す */
+    const wrap0 = $('#notices');
+    const box0 = document.createElement('div');
+    box0.className = 'notice';
+    const t0 = document.createElement('div');
+    t0.className = 'notice-text';
+    t0.textContent = ev.type === 'exchange' && ev.refName === 'renren'
+      ? `${ev.actorLabel} さんかられんれんルームの招待が届くよ。` : text;
+    box0.appendChild(t0);
+    wrap0.appendChild(box0);
+    setTimeout(() => box0.remove(), 6000);
     if (activeView === 'ronron') loadPairs();
     if (activeView === 'renren') loadGroups();
+    if (activeView === 'rinrin') loadRinrinMine();
     return;
   }
   /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
   if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
+  /* 「お話しする」通知は自動では切り替えず、タップで開く（ユーザーの希望どおり）。
+     すでにそのチャットを開いている時は、短いお知らせだけ出して自動で消す。 */
+  if (ev.type === 'talk' && !document.hidden && chats[ev.refId]) {
+    const wrap1 = $('#notices');
+    const box1 = document.createElement('div');
+    box1.className = 'notice';
+    const t1 = document.createElement('div');
+    t1.className = 'notice-text';
+    t1.textContent = `${ev.actorLabel} さんがお話ししたいみたい。`;
+    box1.appendChild(t1);
+    wrap1.appendChild(box1);
+    setTimeout(() => box1.remove(), 6000);
+    return;
+  }
+  setNoticeBadge(ev);
   const wrap = $('#notices');
   while (wrap.children.length >= 3) wrap.firstChild.remove();
   const box = document.createElement('div');
@@ -1588,18 +1716,20 @@ function showNotice(ev) {
     const b = document.createElement('button');
     b.className = 'btn small' + (ghost ? ' ghost' : '');
     b.textContent = label;
-    b.addEventListener('click', () => { box.remove(); fn(); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); box.remove(); setNoticeBadge(null); fn(); });
     row.appendChild(b);
   };
   if (ev.type === 'exchange') {
     addBtn('ろんろんルームへ', () => openFromNotice(ev));
     addBtn('れんれんルームへ', () => showView('renren'), true);
-  } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
-    addBtn('グループを開く', () => openFromNotice(ev));
-  } else if (ev.type === 'rinrin_join' || ev.type === 'message') {
-    addBtn('開く', () => openFromNotice(ev));
   }
+  /* 「開く」ボタンは置かない。バー自体をタップしたら開く（下の処理）。 */
   addBtn('閉じる', () => {}, true);
+  /* バー自体をタップしても、すぐにチャットが開きます */
+  if (ev.type === 'talk' || ev.type === 'message' || ev.type === 'group_invite' || ev.type === 'group_join' || ev.type === 'rinrin_join') {
+    box.classList.add('tappable');
+    box.addEventListener('click', () => { box.remove(); setNoticeBadge(null); openFromNotice(ev); });
+  }
   box.appendChild(row);
   wrap.appendChild(box);
   /* 一覧が古いままにならないよう、開いている画面だけ更新する */
@@ -1652,6 +1782,22 @@ async function startEventPolling(baseline) {
   const stored = store.get('winnie_last_event');
   if (stored != null && stored !== '') {
     lastEventId = Number(stored) || 0;
+    /* 古い画面が既読だけ進めて開かなかった場合の救済：起動のたびに直近を確認し、
+       まだ開いていない30分以内の交換・招待があればすぐチャットへ切り替える */
+    try {
+      const r = await api('/api/events?recent=1');
+      const openedId = Number(store.get('winnie_opened_event') || 0);
+      const evs = (r.events || []).filter((ev) => autoOpenTarget(ev) && isFreshAutoOpen(ev) && Number(ev.id) > openedId);
+      if (evs.length) {
+        const ev = evs[evs.length - 1];
+        seenEventIds.add(ev.id);
+        try { tryAutoOpen(ev); } catch { pendingAutoOpen = ev; }
+      }
+      if (typeof r.latestEventId === 'number' && r.latestEventId > lastEventId) {
+        lastEventId = r.latestEventId;
+        store.set('winnie_last_event', String(lastEventId));
+      }
+    } catch {}
   } else {
     /* 初回・保存が消えた直後でも、直前に届いた「つながりました」を取りこぼさないよう、
        最近の出来事を確認して、10分以内のろんろん／れんれんだけすぐ開きます。
@@ -1680,9 +1826,79 @@ async function startEventPolling(baseline) {
     pollEvents();
   });
   window.addEventListener('focus', () => { retryPendingAutoOpen(); pollEvents(); });
+  /* iPhoneで戻ってきた時（ページが復元された時）もすぐ確認する */
+  window.addEventListener('pageshow', () => { retryPendingAutoOpen(); pollEvents(); checkAppVersion(); });
+  window.addEventListener('online', () => { retryPendingAutoOpen(); pollEvents(); });
 }
 /* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
- * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */
+ * オフの時はアプリ内バーもスマホ通知も出しません。画面の自動更新はそのままです。
+ *
+ * スマホ通知が来なかった原因と直し方（2026-12-13）:
+ * 通知は最初から「オン」表示なのに、許可を聞くのはオフ→オンの時だけだったため、
+ * 許可が一度も求められていませんでした。今は「オン」でも許可・登録が済んでいなければ、
+ * ボタンを押した時に許可を求めて登録します（オフにはしません）。
+ * あわせて、画面を閉じていても届く仕組み（Web Push）を登録します。
+ * iPhoneはホーム画面に追加したWinnie.から開いた時だけ通知を許可できます。
+ * Safariの通常タブでは、画面の外への通知は来ません（アプリ内バーだけ）。 */
+function isIOSDevice() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+let pushSubscribed = null; // true=登録済み / false=未登録 / null=未確認
+function urlBase64ToUint8Array(base64) {
+  const padding = '='.repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+async function swRegistrationReady() {
+  if (window.__winnieSwRegistration) return window.__winnieSwRegistration;
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
+  ]);
+}
+async function currentPushSubscription() {
+  if (!pushSupported()) return null;
+  try {
+    const reg = await swRegistrationReady();
+    return reg ? await reg.pushManager.getSubscription() : null;
+  } catch { return null; }
+}
+/* 許可（必要な時）→購読→サーバーへ登録。戻り値で理由を伝えます。 */
+async function ensurePushSubscription() {
+  if (!pushSupported()) return { ok: false, reason: 'unsupported' };
+  if (Notification.permission === 'denied') return { ok: false, reason: 'denied' };
+  if (Notification.permission !== 'granted') return { ok: false, reason: 'not-granted' };
+  try {
+    const reg = await swRegistrationReady();
+    if (!reg) return { ok: false, reason: 'no-sw' };
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { publicKey } = await api('/api/push/key');
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+    await post('/api/push/subscribe', { subscription: sub.toJSON() });
+    pushSubscribed = true;
+    return { ok: true };
+  } catch {
+    pushSubscribed = false;
+    return { ok: false, reason: 'failed' };
+  }
+}
+async function disablePush() {
+  pushSubscribed = false;
+  try { await post('/api/push/unsubscribe', {}); } catch {}
+  try {
+    const sub = await currentPushSubscription();
+    if (sub) await sub.unsubscribe();
+  } catch {}
+}
 function refreshNotifyBtn() {
   const btn = $('#notifyBtn');
   const note = $('#notifyNote');
@@ -1691,26 +1907,74 @@ function refreshNotifyBtn() {
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   btn.classList.toggle('ghost', !on);
   if (!on) {
-    note.textContent = 'お知らせは出しません。画面の更新はそのままです。';
-  } else if (!('Notification' in window)) {
-    note.textContent = '画面を開いている間は、上のお知らせで分かります。';
-  } else if (Notification.permission === 'granted') {
-    note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
+    note.textContent = 'お知らせは出さないよ。押すとオンになるよ。';
+  } else if (!pushSupported()) {
+    note.textContent = isIOSDevice() && !isStandalone()
+      ? 'iPhoneは、ホーム画面に追加したWinnie.から開くと通知が来るよ。今のSafariのままだと画面の外への通知は来ないよ（開いてる間は上のお知らせで分かるよ）。'
+      : '画面を開いてる間は、上のお知らせで分かるよ。';
   } else if (Notification.permission === 'denied') {
-    note.textContent = '画面の外への通知はブラウザの設定で許可できます。画面を開いている間は、上のお知らせで分かります。';
+    note.textContent = isIOSDevice()
+      ? '通知が許可されてないよ。iPhoneの「設定」→「通知」→「Winnie.」で許可してね。'
+      : '通知が許可されてないよ。ブラウザの設定でこのサイトの通知を許可してね。';
+  } else if (Notification.permission !== 'granted') {
+    note.textContent = '通知を受け取るには、このボタンを押して許可してね。';
+  } else if (pushSubscribed === true) {
+    note.textContent = '画面を閉じてても、つながった時や新着を知らせるよ。押すとオフになるよ。';
+  } else if (pushSubscribed === false) {
+    note.textContent = '通知の登録がまだ済んでないよ。このボタンを押すと登録するよ。';
   } else {
-    note.textContent = '押すと、画面の外への通知の許可も聞かれます。';
+    note.textContent = 'つながった時や新着を、画面の外でも知らせるよ。';
   }
 }
-$('#notifyBtn').addEventListener('click', async () => {
-  const turningOn = !notifyEnabled();
-  store.set('winnie_notify_off', turningOn ? '0' : '1');
-  if (turningOn && 'Notification' in window && Notification.permission === 'default') {
-    try { await Notification.requestPermission(); } catch {}
+async function enableNotifyWithPermission() {
+  /* 許可を求めるのは、ボタンを押した直後（操作の流れの中）でないと
+     iPhone等で聞かれないことがあるため、ここで真っ先に呼びます。 */
+  let permission = ('Notification' in window) ? Notification.permission : 'unsupported';
+  if (permission === 'default') {
+    try { permission = await Notification.requestPermission(); } catch {}
   }
+  store.set('winnie_notify_off', '0');
+  if (permission === 'granted') {
+    const r = await ensurePushSubscription();
+    refreshNotifyBtn();
+    if (r.ok) {
+      /* 届くことをその場で確かめられるよう、テスト通知を1回送ります */
+      try { await post('/api/push/test', {}); } catch {}
+    }
+  }
+  refreshNotifyBtn();
+}
+$('#notifyBtn').addEventListener('click', async () => {
+  const on = notifyEnabled();
+  if (!on) { await enableNotifyWithPermission(); return; }
+  /* オン表示でも許可・登録が済んでいなければ、オフにせず許可・登録を進める */
+  if (pushSupported() && Notification.permission === 'default') {
+    await enableNotifyWithPermission(); return;
+  }
+  if (pushSupported() && Notification.permission === 'granted') {
+    const sub = await currentPushSubscription();
+    if (!sub || pushSubscribed === false) {
+      const r = await ensurePushSubscription();
+      refreshNotifyBtn();
+      if (r.ok) { try { await post('/api/push/test', {}); } catch {} }
+      return;
+    }
+  }
+  store.set('winnie_notify_off', '1');
+  refreshNotifyBtn();
+  await disablePush();
   refreshNotifyBtn();
 });
 refreshNotifyBtn();
+/* 起動時：許可済みなら購読をサーバーへ登録し直す（購読が切れていても直る）。
+   許可を求めることはしません（押した時だけ聞きます）。 */
+appReady.then(async () => {
+  if (!notifyEnabled() || !pushSupported() || Notification.permission !== 'granted') {
+    refreshNotifyBtn(); return;
+  }
+  await ensurePushSubscription();
+  refreshNotifyBtn();
+});
 
 /* ---------- Winnie.について ---------- */
 $('#aboutBtn').addEventListener('click', () => {
@@ -1748,11 +2012,12 @@ $('#aboutClose').addEventListener('click', () => {
       if (!pollingStarted) { pollingStarted = true; startEventPolling(r.latestEventId); }
       break;
     } catch {
-      $('#myLabel').textContent = '読み込んでいます…少し待ってください';
+      $('#myLabel').textContent = '読み込んでるよ…少し待ってね';
       if (!pollingStarted && attempt >= 2) { pollingStarted = true; startEventPolling(null); }
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
   }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
   markReady();
+  openNoticeFromHash();
 })();

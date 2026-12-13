@@ -3,18 +3,37 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Winnie.</title>
+<title>Winnie.（ウィニー）｜登録不要の匿名メッセージアプリ</title>
+<meta name="description" content="Winnie.（ウィニー）は、やさしいひとことを届ける登録不要の匿名メッセージアプリ。QRコードや4桁コードで、1対1・グループでお話しできます。">
+<meta name="keywords" content="Winnie.,ウィニー,匿名メッセージ,匿名チャット,QRコード,4桁コード,登録不要">
+<meta name="robots" content="index,follow">
+<meta name="author" content="assie, Productions - Fukuoka">
+<link rel="canonical" href="https://winnie-r8ug.onrender.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Winnie.">
+<meta property="og:title" content="Winnie.（ウィニー）｜登録不要の匿名メッセージアプリ">
+<meta property="og:description" content="やさしいひとことを届ける、登録不要の匿名メッセージアプリ。QRコードや4桁コードでお話しできます。">
+<meta property="og:url" content="https://winnie-r8ug.onrender.com/">
+<meta property="og:image" content="https://winnie-r8ug.onrender.com/icons/icon-512.png?v=70">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Winnie.（ウィニー）｜登録不要の匿名メッセージアプリ">
+<meta name="twitter:description" content="やさしいひとことを届ける、登録不要の匿名メッセージアプリ。QRコードや4桁コードでお話しできます。">
+<meta name="twitter:image" content="https://winnie-r8ug.onrender.com/icons/icon-512.png?v=70">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Winnie.","alternateName":"ウィニー","url":"https://winnie-r8ug.onrender.com/","image":"https://winnie-r8ug.onrender.com/icons/icon-512.png?v=70","description":"やさしいひとことを届ける、登録不要の匿名メッセージアプリ。QRコードや4桁コードで1対1・グループでお話しできます。","applicationCategory":"CommunicationApplication","operatingSystem":"Web","inLanguage":"ja","offers":{"@type":"Offer","price":"0","priceCurrency":"JPY"},"author":{"@type":"Organization","name":"assie, Productions - Fukuoka","url":"https://www.fukuoka.website/"}}</script>
 <meta name="theme-color" content="#1d352a">
 <meta name="color-scheme" content="dark">
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="favicon.ico?v=70" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon.png?v=70">
+<link rel="manifest" href="manifest.json?v=70">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=70">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=29" fetchpriority="high">
 <link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=29" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab50">
+<link rel="stylesheet" href="style.css?v=20261213-tab74">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -23,6 +42,7 @@
 
 <header class="topbar">
   <span class="logo">Winnie.</span>
+  <button id="noticeBadge" class="notice-badge hidden" type="button" aria-label="通知のチャットを開く">【通知あり】</button>
   <button id="closeBtn" class="btn small danger">閉じる</button>
 </header>
 
@@ -32,27 +52,27 @@
   <!-- ホーム -->
   <section id="view-home" class="view">
     <div class="card mascot-card">
-      <picture><source type="image/webp" srcset="icons/icon-192.webp?v=29"><img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん"></picture>
+      <picture><source type="image/webp" srcset="icons/icon-192.webp?v=70"><img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん"></picture>
       <div class="mobile-only intro-lines">
-        <p class="mascot-tagline">やさしいひとことを届ける、<br>匿名メッセージアプリです。</p>
-        <p class="mascot-sub">登録はいりません。気持ちのままに、<br>そっ───と置いていってください。</p>
+        <p class="mascot-tagline">やさしいひとことを届ける、<br>匿名メッセージアプリだよ！</p>
+        <p class="mascot-sub">登録はいりません。気持ちのままに、<br>そっ───と置いていってくださいね！</p>
       </div>
       <div class="pc-only">
-        <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
-        <p class="mascot-sub">登録はいりません。気持ちのままに、そっ───と置いていってください。</p>
+        <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリだよ！</p>
+        <p class="mascot-sub">登録はいりません。気持ちのままに、そっ───と置いていってくださいね！</p>
       </div>
     </div>
     <div class="card profile-card">
       <div class="profile-row">
-        <img id="myIcon" class="avatar" src="icons/icon-192.webp?v=29" alt="">
+        <img id="myIcon" class="avatar" src="icons/icon-192.webp?v=70" alt="">
         <div class="profile-text">
           <div class="profile-label">あなたの表示名</div>
-          <div id="myLabel" class="profile-name">読み込んでいます…</div>
+          <div id="myLabel" class="profile-name">読み込んでるよ…</div>
         </div>
       </div>
       <div class="row wrap">
-        <input id="nameInput" class="input grow" type="text" maxlength="24" placeholder="表示名を変えられます">
-        <button id="nameSave" class="btn">変更する</button>
+        <input id="nameInput" class="input grow" type="text" maxlength="24" placeholder="表示名、変えられるよ！">
+        <button id="nameSave" class="btn">変える</button>
         <button id="nameReset" class="btn ghost">最初の名前に戻す</button>
       </div>
       <div class="row wrap">
@@ -67,24 +87,24 @@
           <img id="myQr" class="qr" width="240" height="240" decoding="async" alt="交換用QRコード">
           <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
         </div>
-        <div class="small-note">お相手に読み取ってもらうと、お話しできるようになります。</div>
+        <div class="small-note">相手に読み取ってもらうと、<br class="mobile-br">お話しできるようになるよ。</div>
       </div>
       <div class="scan-box">
-        <div class="profile-label">お相手のコードを読み取る</div>
+        <div class="profile-label">相手のコードを読み取る</div>
         <div class="row wrap">
-          <input id="scanInput" class="input grow" type="text" placeholder="4桁のコードでも読み取れます">
+          <input id="scanInput" class="input grow" type="text" placeholder="4桁のコードでも読み取れるよ！">
           <button id="scanBtn" class="btn">読み取る</button>
           <button id="cameraBtn" class="btn ghost">カメラで読み取る</button>
         </div>
         <div id="scanMsg" class="small-note"></div>
         <div id="scanChoice" class="scan-choice hidden">
-          <div class="scan-choice-title">どちらでお話ししますか？</div>
+          <div class="scan-choice-title">どっちでお話しする？</div>
           <div class="scan-choice-btns">
             <button id="choiceRenren" class="btn">れんれんルーム（グループ）</button>
             <button id="choiceRonron" class="btn">ろんろんルーム（1対1）</button>
           </div>
           <div id="choiceGroup" class="hidden">
-            <div class="small-note">お相手を招待するグループを選んでください。</div>
+            <div class="small-note">相手を招待するグループを選んでね。</div>
             <div id="choiceGroupList" class="row wrap"></div>
             <div class="row wrap">
               <input id="choiceGroupName" class="input grow" type="text" placeholder="新しいグループの名前">
@@ -99,7 +119,7 @@
         <span id="notifyNote" class="small-note"></span>
       </div>
       <div id="blockBox" class="block-box hidden">
-        <div class="profile-label">ブロック中の方</div>
+        <div class="profile-label">ブロック中の人</div>
         <ul id="blockList" class="plain-list"></ul>
       </div>
     </div>
@@ -111,29 +131,29 @@
         <button id="aboutBtn" class="btn ghost small">about Winnie.</button>
       </div>
       <ul class="info-list">
-        <li>会員登録は不要です。</li>
-        <li>メール認証も不要です。</li>
-        <li>らんらんルームは、SNSでログイン認証を完了された方のみご利用いただけます。</li>
+        <li>会員登録はいらないよ。</li>
+        <li>メール認証もいらないよ。</li>
+        <li>ログイン認証の必要なﾙｰﾑがあるよ。</li>
       </ul>
     </div>
 
     <div id="installCard" class="card hidden">
       <div class="card-title">ホーム画面に追加</div>
-      <p class="note">ホーム画面に追加すると、アプリのように開けます。</p>
+      <p class="note">ホーム画面に追加すると、アプリみたいに開けるよ。iPhoneで通知を受け取るには、ホーム画面に追加した『Winnie.』から開いて、トップページの「通知：オン」を押して許可してね（Safariのままだと通知は来ないよ）。</p>
       <button id="installBtn" class="btn hidden">ホーム画面に追加する</button>
-      <p class="note">iPhoneの方は、ブラウザの共有ボタンから「ホーム画面に追加」を選んでください。Androidの方は、ブラウザのメニューから「アプリをインストール」を選んでください。</p>
+      <p class="note">iPhoneの人は、ブラウザの共有ボタンから「ホーム画面に追加」を選んでね。<br class="pc-br">Androidの人は、ブラウザのメニューから「アプリをインストール」を選んでね。</p>
     </div>
   </section>
 
   <!-- りんりんルーム -->
   <section id="view-rinrin" class="view hidden">
     <h2>りんりんルーム</h2>
-    <p class="note">使い捨ての1対1ルームです。コードかQRコードでお相手を1人だけ招待できます。24時間で消えます。</p>
+    <p class="note">使い捨て 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。</p>
     <div class="card">
       <button id="rinrinCreate" class="btn">新しいルームを作る</button>
       <div class="row wrap">
-        <input id="rinrinCode" class="input grow" type="text" placeholder="ルームのコードを入れてください">
-        <button id="rinrinJoin" class="btn">入室する</button>
+        <input id="rinrinCode" class="input grow" type="text" placeholder="ルームのコードを入れてね">
+        <button id="rinrinJoin" class="btn">入る</button>
         <button id="rinrinCamera" class="btn ghost">QRを読み取る</button>
       </div>
       <div id="rinrinInvite" class="qr-box hidden">
@@ -152,7 +172,7 @@
   <!-- れんれんルーム -->
   <section id="view-renren" class="view hidden">
     <h2>れんれんルーム</h2>
-    <p class="note">グループのコードが一致したら、入ってお話しできます。QRコードの交換が成立した方を招待することもできます。</p>
+    <p class="note">４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。</p>
     <div class="card">
       <div class="row wrap">
         <input id="renrenName" class="input grow" type="text" maxlength="40" placeholder="グループの名前">
@@ -170,14 +190,14 @@
   <!-- るんるんルーム -->
   <section id="view-runrun" class="view hidden">
     <h2>るんるんルーム</h2>
-    <p class="note">前に話した人を優先して探します。いないときは、知らない方とランダムに1対1でお話しします。会話の内容は残りません。このルームだけ、あなたの名前は固定のものになります。</p>
+    <p class="note">前に話した人を優先して探す<br>1 ON 1 だよ。名前は固定だよ。<br>いないときは、知らない人とランダムにお話しするよ。会話の内容は残らないよ。</p>
     <div class="card">
       <div class="row wrap">
         <span>あなたの固定の名前：<b id="runrunFixed">…</b></span>
       </div>
       <div class="row wrap">
-        <button id="runrunStart" class="btn">お相手を探す</button>
-        <button id="runrunNext" class="btn ghost hidden">次の方へ</button>
+        <button id="runrunStart" class="btn">相手を探す</button>
+        <button id="runrunNext" class="btn ghost hidden">次の人へ</button>
         <button id="runrunEnd" class="btn ghost hidden">やめる</button>
       </div>
       <div id="runrunStatus" class="small-note"></div>
@@ -189,20 +209,20 @@
   <!-- らんらんルーム -->
   <section id="view-ranran" class="view hidden">
     <h2>らんらんルーム</h2>
-    <p class="note">SNSでログイン認証を完了された方だけが入れるルームです。書き込みは7日で消えます。</p>
+    <p class="note"><span class="pc-only">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。</span><span class="mobile-only">SNSでログイン認証した人だけで、お話しできるルームになっているよ。</span><br>書き込みは7日で消えるよ。</p>
     <div id="ranranLogin" class="card">
-      <div class="profile-label">ログイン方法を選んでください</div>
+      <div class="profile-label">ログイン方法を選んでね</div>
       <div id="ranranProviders" class="row wrap"></div>
       <div class="row wrap">
-        <input id="ranranId" class="input grow" type="text" placeholder="選んだSNSのIDを入れてください">
-        <button id="ranranLoginBtn" class="btn">ログインする</button>
+        <input id="ranranId" class="input grow" type="text" placeholder="選んだSNSのIDを入れてね">
+        <button id="ranranLoginBtn" class="btn">ログイン</button>
       </div>
-      <p class="note">入力したIDそのものは保存されません。判別できない形に変えて保存します。</p>
+      <p class="note">入れたIDそのものは保存しないよ。分からない形に変えて保存するよ。</p>
     </div>
     <div id="ranranMain" class="hidden">
       <div class="card row wrap">
         <span id="ranranStatus"></span>
-        <button id="ranranLogout" class="btn ghost">ログアウトする</button>
+        <button id="ranranLogout" class="btn ghost">ログアウト</button>
       </div>
       <div id="ranranChat"></div>
     </div>
@@ -211,10 +231,10 @@
   <!-- ろんろんルーム -->
   <section id="view-ronron" class="view hidden">
     <h2>ろんろんルーム</h2>
-    <p class="note">コードが一致した方と、1対1でお話しできます。コードの読み取りはホームから行ってください。</p>
+    <p class="note">４桁のコードが合った人と<br>1 ON 1 で、お話しできるよ。<br>コードの読み取りはホームからしてね。</p>
     <div class="card">
       <div class="row wrap pair-head">
-        <div class="profile-label">交換が成立した方</div>
+        <div class="profile-label">交換できた人</div>
         <button id="pairRefresh" class="btn ghost small" type="button">更新</button>
       </div>
       <div id="pairList"></div>
@@ -225,12 +245,12 @@
   <!-- 名無しさんルーム -->
   <section id="view-board" class="view hidden">
     <h2>名無しさんルーム</h2>
-    <p class="note">匿名の掲示板です。書き込みは7日で消えます。</p>
+    <p class="note">匿名の掲示板だよ。書き込みは7日で消えるよ。</p>
     <div class="card">
       <div class="row wrap">
         <select id="boardCategory" class="input"></select>
-        <input id="boardTitle" class="input grow" type="text" maxlength="100" placeholder="タイトルを書いてください">
-        <button id="boardPost" class="btn">投稿する</button>
+        <input id="boardTitle" class="input grow" type="text" maxlength="100" placeholder="タイトルを書いてね">
+        <button id="boardPost" class="btn">投稿</button>
       </div>
       <div class="row wrap">
         <select id="boardFilter" class="input"><option value="">すべての種類</option></select>
@@ -250,14 +270,14 @@
       <button id="aboutClose" class="btn ghost small">閉じる</button>
     </div>
     <div class="about-body">
-      <img class="about-img" src="icons/icon-192.webp?v=29" alt="Winnie. のうさぎさんとくまさん" width="192" height="192" decoding="async">
+      <img class="about-img" src="icons/icon-192.webp?v=70" alt="Winnie. のうさぎさんとくまさん" width="192" height="192" decoding="async">
       <div class="about-text">
-        <p class="mobile-only intro-lines">やさしいひとことを届ける、<br>匿名メッセージアプリです。<br>登録はいりません。気持ちのままに、<br>そっ───と置いていってください。</p>
-        <p class="pc-only">やさしいひとことを届ける、匿名メッセージアプリです。登録はいりません。気持ちのままに、そっ───と置いていってください。</p>
+        <p class="mobile-only intro-lines">やさしいひとことを届ける、<br>匿名メッセージアプリだよ！<br><br>登録はいりません。気持ちのままに、<br>そっ───と置いていってくださいね！</p>
+        <p class="pc-only">やさしいひとことを届ける、匿名メッセージアプリだよ！　登録はいりません。気持ちのままに、そっ───と置いていってくださいね！</p>
         <p>はじめまして。Winnie. を作った ［ assie ，Productions - Fukuoka ．］です。福岡で活動しています。</p>
-        <p>Winnie. は、登録しなくても気軽に話せる匿名メッセージアプリです。名前を出さずに、そっと言葉を置いていける場所として作りました。</p>
-        <p>ルームは6つあります。コードやQRコードで1対1で話せる「りんりん」「ろんろん」、グループの「れんれん」、前に話した人を優先して探す「るんるん」、SNSでログインした方だけの「らんらん」、匿名の掲示板「名無しさん」です。</p>
-        <p>使ってみた感想や、不具合の連絡は、Tsukutta の掲載ページのコメント欄で教えてもらえるとうれしいです。</p>
+        <p>Winnie. は、登録しなくても気軽に話せる匿名メッセージアプリだよ。名前を出さずに、そっと言葉を置いていける場所として作ったよ。</p>
+        <p>ルームは6つあるよ。「りんりん」は使い捨て 1 ON 1 ルームだよ。４桁のコード か QRコードで招待して、お話しできるよ。４桁のコードが合った人と1 ON 1でお話しできる「ろんろん」、４桁のコード（合言葉）が合ったら入れるグループチャットの「れんれん」、前に話した人を優先して探す1 ON 1で名前は固定の「るんるん」、SNSでログイン認証した人だけでお話しできる「らんらん」、匿名の掲示板「名無しさん」だよ。</p>
+        <p>使ってみた感想や、うまくいかないところは、Tsukutta の掲載ページのコメント欄で教えてもらえるとうれしいな。</p>
         <p><a href="https://tsukutta.app/apps/aa365d27-1266-4ee4-8c4c-d88171e326e1" target="_blank" rel="noopener">Tsukutta の Winnie. 掲載ページ</a></p>
         <p><a href="https://www.fukuoka.website/" target="_blank" rel="noopener">fukuoka.website</a></p>
       </div>
@@ -285,6 +305,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab50"></script>
+<script src="app.js?v=20261213-tab74"></script>
 </body>
 </html>
