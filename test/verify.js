@@ -43,7 +43,7 @@ async function main() {
   check('healthz 200', r.status === 200 && r.json.ok === true);
   check('X-Content-Type-Options', r.headers.get('x-content-type-options') === 'nosniff');
   check('X-Frame-Options DENY', r.headers.get('x-frame-options') === 'DENY');
-  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=()'));
+  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=(self)') && (r.headers.get('permissions-policy') || '').includes('microphone=()'));
   check('CSP あり', (r.headers.get('content-security-policy') || '').includes("default-src 'self'"));
   r = await call(null, 'GET', '/');
   check('トップページ 200', r.status === 200 && r.text.includes('Winnie.'));

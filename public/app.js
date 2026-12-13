@@ -141,36 +141,88 @@ $('#iconDelete').addEventListener('click', async () => {
 });
 
 /* ---------- QR読み取り（カメラ／貼り付け） ---------- */
-async function scanWithCamera(videoEl, onText) {
-  if (!('BarcodeDetector' in window)) {
-    alert('このブラウザではカメラ読み取りが使えません。コードの文字を貼り付けてください。');
+/* カメラの映像はこの端末の中だけで調べます。サーバーには送りません。 */
+let activeScanStop = null;
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = 'jsqr.js?v=20261213-qr1';
+    sc.onload = () => resolve(!!window.jsQR);
+    sc.onerror = () => resolve(false);
+    document.head.appendChild(sc);
+  });
+}
+async function scanWithCamera(videoEl, btnEl, onText) {
+  if (activeScanStop) { activeScanStop(); return; } // もう一度押すと止まります
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert('この端末ではカメラが使えません。コードの文字を入れてください。');
     return;
   }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
   } catch {
-    alert('カメラを使えませんでした。コードの文字を貼り付けてください。');
+    alert('カメラを使えませんでした。カメラの使用を許可するか、コードの文字を入れてください。');
+    return;
+  }
+  const useDetector = 'BarcodeDetector' in window;
+  if (!useDetector && !(await loadJsQr())) {
+    stream.getTracks().forEach((t) => t.stop());
+    alert('読み取りの準備ができませんでした。コードの文字を入れてください。');
     return;
   }
   videoEl.srcObject = stream;
   videoEl.classList.remove('hidden');
-  await videoEl.play();
-  const detector = new BarcodeDetector({ formats: ['qr_code'] });
-  const stop = () => { stream.getTracks().forEach((t) => t.stop()); videoEl.classList.add('hidden'); };
+  try { await videoEl.play(); } catch {}
+  const btnLabel = btnEl ? btnEl.textContent : '';
+  if (btnEl) btnEl.textContent = 'カメラを止める';
+  let stopped = false;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const detector = useDetector ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    stream.getTracks().forEach((t) => t.stop());
+    videoEl.srcObject = null;
+    videoEl.classList.add('hidden');
+    if (btnEl) btnEl.textContent = btnLabel;
+    if (activeScanStop === stop) activeScanStop = null;
+  };
+  activeScanStop = stop;
+  setTimeout(stop, 60000);
   const tick = async () => {
-    if (!stream.active) return;
+    if (stopped) return;
     try {
-      const codes = await detector.detect(videoEl);
-      if (codes && codes.length) { stop(); onText(codes[0].rawValue); return; }
+      let text = '';
+      if (detector) {
+        const codes = await detector.detect(videoEl);
+        if (codes && codes.length) text = codes[0].rawValue || '';
+      } else if (videoEl.readyState >= 2 && videoEl.videoWidth) {
+        const scale = Math.min(1, 640 / videoEl.videoWidth);
+        canvas.width = Math.round(videoEl.videoWidth * scale);
+        canvas.height = Math.round(videoEl.videoHeight * scale);
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const found = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+        if (found) text = found.data || '';
+      }
+      if (text) { stop(); onText(text.trim()); return; }
     } catch {}
-    requestAnimationFrame(tick);
+    setTimeout(() => requestAnimationFrame(tick), 120);
   };
   tick();
-  setTimeout(stop, 30000);
 }
-$('#cameraBtn').addEventListener('click', () => {
-  scanWithCamera($('#scanVideo'), (text) => { $('#scanInput').value = text; doScan(); });
+$('#cameraBtn').addEventListener('click', (ev) => {
+  scanWithCamera($('#scanVideo'), ev.currentTarget, (text) => {
+    if (text.startsWith('WINNIE:') || text.startsWith('WINNIE-ROOM:')) {
+      $('#scanInput').value = text;
+      doScan();
+    } else {
+      $('#scanMsg').textContent = 'Winnie. のコードではありませんでした。お相手の画面のQRコードを読み取ってください。';
+    }
+  });
 });
 $('#scanBtn').addEventListener('click', doScan);
 async function doScan() {
@@ -398,10 +450,16 @@ $('#rinrinCreate').addEventListener('click', async () => {
   } catch (e) { alert(e.message); }
 });
 $('#rinrinJoin').addEventListener('click', joinRinrin);
-$('#rinrinCamera').addEventListener('click', () => {
-  scanWithCamera($('#rinrinVideo'), (text) => {
-    $('#rinrinCode').value = text.replace('WINNIE-ROOM:', '').trim();
-    joinRinrin();
+$('#rinrinCamera').addEventListener('click', (ev) => {
+  scanWithCamera($('#rinrinVideo'), ev.currentTarget, (text) => {
+    if (text.startsWith('WINNIE-ROOM:')) {
+      $('#rinrinCode').value = text.slice('WINNIE-ROOM:'.length).trim();
+      joinRinrin();
+    } else if (text.startsWith('WINNIE:')) {
+      alert('これは交換用のコードです。ホームの「お相手のコードを読み取る」で読み取ってください。');
+    } else {
+      alert('りんりんルームの招待コードではありませんでした。お相手の招待QRコードを読み取ってください。');
+    }
   });
 });
 async function joinRinrin() {
