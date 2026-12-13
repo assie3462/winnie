@@ -111,7 +111,7 @@ main { max-width: 760px; margin: 0 auto; padding: 10px 16px 20px; }
 
 /* ルームカード（左にまるいアイコンチップ）
  * PC版とスマホ版で同じ構成：ホームは常に2列（2026-12-13 ユーザー指示） */
-#roomCards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+#roomCards { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin: 14px 0; }
 #roomCards .room-card { margin: 0; min-width: 0; }
 .room-card { cursor: pointer; position: relative; padding-left: 88px; min-height: 82px; transition: transform 0.12s ease, box-shadow 0.12s ease; }
 .room-card:active { transform: scale(0.98); }
@@ -266,20 +266,51 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
   padding: 20px; max-width: 420px; width: 100%; box-shadow: var(--shadow-lg);
 }
 
-/* スマホ幅でもPC版と同じ画面構成。寸法だけ縮めて2列・7タブを保つ */
+/* スマホ幅でもPC版と同じ画面構成。寸法だけ縮めて2列・7タブを保つ。
+ * 木枠は四辺12px。スマホでは全要素を枠の内側（左右18px以上）に収める。 */
 @media (max-width: 699px) {
-  main { padding-left: 14px; padding-right: 14px; }
+  .topbar {
+    top: 12px; margin: 12px calc(18px + env(safe-area-inset-right)) 0 calc(18px + env(safe-area-inset-left));
+    padding: 10px 14px 8px; border-radius: 0 0 18px 18px;
+  }
+  .logo { min-width: 0; }
+  main {
+    padding-left: calc(18px + env(safe-area-inset-left));
+    padding-right: calc(18px + env(safe-area-inset-right));
+  }
+  h2, .note { margin-left: 0; margin-right: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .card, .chat, .thread-item, .group-item, .pair-item, .room-item {
+    max-width: 100%; min-width: 0; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.24);
+  }
   #roomCards { gap: 10px; }
   .room-card { padding: 14px 10px 14px 50px; min-height: 118px; border-radius: 20px; }
   .room-card::before { left: 9px; width: 34px; height: 34px; font-size: 18px; }
   .room-name { font-size: 15.5px; line-height: 1.45; }
-  .room-desc { font-size: 13.5px; line-height: 1.65; margin-top: 4px; }
+  .room-desc { font-size: 13.5px; line-height: 1.65; margin-top: 4px; overflow-wrap: anywhere; }
+  .row { max-width: 100%; }
+  .row > * { min-width: 0; max-width: 100%; }
+  .row > .btn, .row > .file-label { flex: 0 1 auto; }
+  .grow { flex-basis: 120px; }
+  .input, select.input { min-width: 0; max-width: 100%; }
+  .code-text { max-width: 100%; overflow-wrap: anywhere; }
+  .msg { max-width: min(85%, 100%); }
+  .msg .tools { flex-wrap: wrap; }
   .qr { width: min(200px, 100%); height: auto; aspect-ratio: 1; }
+  #tabbar {
+    left: calc(18px + env(safe-area-inset-left));
+    right: calc(18px + env(safe-area-inset-right));
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    gap: 2px; padding: 4px; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+  }
+  #tabbar .tab { overflow: hidden; font-size: clamp(7px, 2.26vw, 12px); }
+  .splash, .ended, .modal { inset: 12px; }
+  .modal { padding: 10px; }
+  .modal-box { max-width: 100%; }
 }
 
-img { max-width: 100%; }
+img, video { max-width: 100%; }
 
-@media (max-width: 340px) { #tabbar .tab { font-size: 8.5px; } }
+@media (max-width: 340px) { #tabbar .tab { font-size: clamp(7px, 2.26vw, 8.5px); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
