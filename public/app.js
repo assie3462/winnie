@@ -460,7 +460,7 @@ function createChat(container, type, id, title) {
       const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
       lastSignature = signature;
       messagesEl.innerHTML = '';
-      r.messages.forEach((m) => messagesEl.appendChild(renderMessage(m, refresh)));
+      r.messages.forEach((m) => { const el = renderMessage(m, refresh); if (el) messagesEl.appendChild(el); });
       // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
       if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
@@ -491,6 +491,7 @@ function stopChat(key) {
 function stopAllChats() { Object.keys(chats).forEach(stopChat); }
 
 function renderMessage(m, refresh) {
+  if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
   const d = document.createElement('div');
   d.className = 'msg' + (m.mine ? ' mine' : '');
   const meta = document.createElement('div');
@@ -499,13 +500,11 @@ function renderMessage(m, refresh) {
   d.appendChild(meta);
   const body = document.createElement('div');
   body.className = 'body';
-  if (m.deleted) { body.textContent = 'この投稿は消されました。'; d.classList.add('faded'); }
-  else if (m.hidden) { body.textContent = '通報が集まったため、一時的に表示を止めています。'; d.classList.add('faded'); }
-  else body.textContent = m.body;
+  body.textContent = m.body;
   d.appendChild(body);
   const tools = document.createElement('div');
   tools.className = 'tools';
-  if (m.mine && !m.deleted) {
+  if (m.mine) {
     const del = document.createElement('button');
     del.textContent = '消す';
     del.addEventListener('click', async () => {
@@ -514,7 +513,7 @@ function renderMessage(m, refresh) {
     });
     tools.appendChild(del);
   }
-  if (!m.mine && !m.deleted) {
+  if (!m.mine) {
     const rep = document.createElement('button');
     rep.textContent = '通報する';
     rep.addEventListener('click', async () => {

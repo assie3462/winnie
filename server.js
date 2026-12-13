@@ -417,7 +417,7 @@ function createApp(pool) {
     const acc = await channelAccess(req.deviceId, type, id);
     if (!acc.ok) return res.status(403).json({ error: acc.error });
     const rows = await q(
-      `SELECT * FROM ${T('messages')} WHERE channel_type = $1 AND channel_id = $2 ORDER BY id ASC LIMIT 500`,
+      `SELECT * FROM ${T('messages')} WHERE channel_type = $1 AND channel_id = $2 AND deleted = 0 AND hidden = 0 ORDER BY id ASC LIMIT 500`,
       [type, acc.channelId || id]);
     const out = [];
     for (const r of rows) {

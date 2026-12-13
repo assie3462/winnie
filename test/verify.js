@@ -152,8 +152,12 @@ async function main() {
   const targetId = r.json.id;
   for (const u of [A, C, D]) await call(u, 'POST', '/api/report', { messageId: targetId });
   r = await call(A, 'GET', `/api/messages?type=thread&id=${tid}`);
-  const hiddenMsg = r.json.messages.find((m) => m.id === targetId);
-  check('3人通報で自動非表示（本文はDBに残る）', !!hiddenMsg && hiddenMsg.hidden === true && hiddenMsg.body === null);
+  check('3人通報で自動非表示（一覧に跡が残らない）', !r.json.messages.some((m) => m.id === targetId));
+  r = await call(B, 'POST', '/api/messages', { type: 'thread', id: String(tid), body: '消す投稿' });
+  const delId = r.json.id;
+  await call(B, 'POST', '/api/messages/delete', { messageId: delId });
+  r = await call(A, 'GET', `/api/messages?type=thread&id=${tid}`);
+  check('削除した投稿は一覧に跡が残らない', !r.json.messages.some((m) => m.id === delId));
   const png1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
   r = await call(A, 'POST', '/api/profile/icon', { dataUrl: png1x1 });
   check('アイコン登録（DB保存）', r.status === 200 && r.json.hasIcon === true);
