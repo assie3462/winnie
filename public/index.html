@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" href="splash.jpg" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab13">
+<link rel="stylesheet" href="style.css?v=20261213-tab14">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -58,7 +58,10 @@
       </div>
       <div class="qr-box">
         <div class="profile-label">あなたの交換用コード</div>
-        <img id="myQr" class="qr" alt="交換用QRコード">
+        <div class="qr-stage">
+          <img id="myQr" class="qr" alt="交換用QRコード">
+          <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
+        </div>
         <div class="small-note">お相手に読み取ってもらうと、お話しできるようになります。</div>
       </div>
       <div class="scan-box">
@@ -68,7 +71,6 @@
           <button id="scanBtn" class="btn">読み取る</button>
           <button id="cameraBtn" class="btn ghost">カメラで読み取る</button>
         </div>
-        <video id="scanVideo" class="scan-video hidden" playsinline muted></video>
         <div id="scanMsg" class="small-note"></div>
         <div id="scanChoice" class="scan-choice hidden">
           <div class="scan-choice-title">どちらでお話ししますか？</div>
@@ -122,10 +124,12 @@
         <button id="rinrinJoin" class="btn">入室する</button>
         <button id="rinrinCamera" class="btn ghost">QRを読み取る</button>
       </div>
-      <video id="rinrinVideo" class="scan-video hidden" playsinline muted></video>
       <div id="rinrinInvite" class="qr-box hidden">
         <div class="profile-label">招待用コード</div>
-        <img id="rinrinQr" class="qr" alt="招待用QRコード">
+        <div class="qr-stage">
+          <img id="rinrinQr" class="qr" alt="招待用QRコード">
+          <video id="rinrinVideo" class="scan-video hidden" playsinline muted></video>
+        </div>
         <div id="rinrinCodeText" class="code-text"></div>
       </div>
       <div id="rinrinMine"></div>
@@ -243,6 +247,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab13"></script>
+<script src="app.js?v=20261213-tab14"></script>
 </body>
 </html>
