@@ -39,8 +39,12 @@ const chats = {}; // key -> {type,id,el,poll}
 let activeView = 'home';
 
 /* ---------- 起動時の画像（5秒） ---------- */
+function hideSplash(el) {
+  el.classList.add('fade-out');
+  setTimeout(() => { el.classList.add('hidden'); el.classList.remove('fade-out'); }, 380);
+}
 window.addEventListener('load', () => {
-  setTimeout(() => { $('#splash').classList.add('hidden'); }, 5000);
+  setTimeout(() => hideSplash($('#splash')), 5000);
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
@@ -50,14 +54,26 @@ window.addEventListener('load', () => {
 $('#closeBtn').addEventListener('click', () => {
   $('#endSplash').classList.remove('hidden');
   setTimeout(() => {
-    $('#endSplash').classList.add('hidden');
+    hideSplash($('#endSplash'));
     $('#ended').classList.remove('hidden');
   }, 5000);
 });
 $('#reopenBtn').addEventListener('click', () => {
   $('#ended').classList.add('hidden');
   $('#splash').classList.remove('hidden');
-  setTimeout(() => { $('#splash').classList.add('hidden'); }, 5000);
+  setTimeout(() => hideSplash($('#splash')), 5000);
+});
+
+/* ---------- 入力中はタブバーを引っ込める（キーボード・入力欄に被らない） ---------- */
+document.addEventListener('focusin', (e) => {
+  if (e.target.matches('input, select, textarea')) document.body.classList.add('keyboard-open');
+});
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!document.activeElement || !document.activeElement.matches('input, select, textarea')) {
+      document.body.classList.remove('keyboard-open');
+    }
+  }, 60);
 });
 
 /* ---------- タブ切り替え ---------- */
@@ -210,6 +226,11 @@ function renderRoomCards() {
   ROOM_CARDS.forEach(([view, name, desc]) => {
     const d = document.createElement('div');
     d.className = 'card room-card';
+    d.setAttribute('role', 'button');
+    d.tabIndex = 0;
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showView(view); }
+    });
     d.innerHTML = `<div class="room-name">${name}</div><div class="room-desc">${desc}</div>`;
     d.addEventListener('click', () => showView(view));
     wrap.appendChild(d);
@@ -278,12 +299,19 @@ function createChat(container, type, id, title) {
   const input = box.querySelector('input');
   const messagesEl = box.querySelector('.messages');
 
+  let lastSignature = '';
   async function refresh() {
     try {
       const r = await api(`/api/messages?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
+      const signature = JSON.stringify(r.messages);
+      if (signature === lastSignature) return; // 変わっていなければ描き直さない（ガタつき防止）
+      const firstLoad = lastSignature === '';
+      const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+      lastSignature = signature;
       messagesEl.innerHTML = '';
       r.messages.forEach((m) => messagesEl.appendChild(renderMessage(m, refresh)));
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
+      if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
       messagesEl.innerHTML = `<div class="small-note">${e.message}</div>`;
       stopChat(key);
