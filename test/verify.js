@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab71');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab72');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -613,7 +613,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v71'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v72'));
   const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const styleSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
   check('画面: ホーム画面追加の案内はAndroidの前でPC版だけ改行',
@@ -635,7 +635,7 @@ async function main() {
     && indexSrc.includes('icons/icon-192.webp?v=70')
     && indexSrc.includes('<li>会員登録はいらないよ。</li>')
     && indexSrc.includes('<li>メール認証もいらないよ。</li>')
-    && indexSrc.includes('<li>ログイン認証が必要なルームがあるよ。</li>'));
+    && indexSrc.includes('<li>ログイン認証の必要なルームがあるよ。</li>'));
   check('画面: ヘッダーに【通知あり】（♡と閉じるの間・通知がある時だけ・タップで開く）',
     indexSrc.indexOf('class="logo"') < indexSrc.indexOf('id="noticeBadge"')
     && indexSrc.indexOf('id="noticeBadge"') < indexSrc.indexOf('id="closeBtn"')
