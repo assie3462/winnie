@@ -1043,8 +1043,16 @@ function browserNotify(ev, text) {
     } catch {}
   }
 }
+function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
 function showNotice(ev) {
   const text = noticeText(ev);
+  if (!notifyEnabled()) {
+    /* 通知オフ：バーもブラウザ通知も出さない。一覧の更新（画面の変化）は続ける */
+    if (activeView === 'ronron') loadPairs();
+    if (activeView === 'renren') loadGroups();
+    if (activeView === 'rinrin') loadRinrinMine();
+    return;
+  }
   browserNotify(ev, text);
   /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
   if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
@@ -1119,22 +1127,33 @@ function startEventPolling(baseline) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pollEvents(); });
   window.addEventListener('focus', pollEvents);
 }
-/* 通知の許可ボタン（平易に・目立たせすぎない。断られても上部バーで知らせます） */
+/* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
+ * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */
 function refreshNotifyBtn() {
   const btn = $('#notifyBtn');
   const note = $('#notifyNote');
-  if (!('Notification' in window)) { btn.classList.add('hidden'); note.textContent = ''; return; }
-  if (Notification.permission === 'granted') {
-    btn.classList.add('hidden'); note.textContent = '通知はオンです。';
+  const on = notifyEnabled();
+  btn.textContent = on ? '通知：オン' : '通知：オフ';
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.classList.toggle('ghost', !on);
+  if (!on) {
+    note.textContent = 'お知らせは出しません。画面の更新はそのままです。';
+  } else if (!('Notification' in window)) {
+    note.textContent = '画面を開いている間は、上のお知らせで分かります。';
+  } else if (Notification.permission === 'granted') {
+    note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
   } else if (Notification.permission === 'denied') {
-    btn.classList.add('hidden');
-    note.textContent = '通知はブラウザの設定で許可できます。画面を開いている間は、上のお知らせで分かります。';
+    note.textContent = '画面の外への通知はブラウザの設定で許可できます。画面を開いている間は、上のお知らせで分かります。';
   } else {
-    btn.classList.remove('hidden'); note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
+    note.textContent = '押すと、画面の外への通知の許可も聞かれます。';
   }
 }
 $('#notifyBtn').addEventListener('click', async () => {
-  try { await Notification.requestPermission(); } catch {}
+  const turningOn = !notifyEnabled();
+  store.set('winnie_notify_off', turningOn ? '0' : '1');
+  if (turningOn && 'Notification' in window && Notification.permission === 'default') {
+    try { await Notification.requestPermission(); } catch {}
+  }
   refreshNotifyBtn();
 });
 refreshNotifyBtn();
