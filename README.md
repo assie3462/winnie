@@ -1,8 +1,10 @@
-# Winnie.（Render + Neon 版）
+# Winnie. v1.1.1（Render + Neon 公開版）
 
 匿名メッセージアプリ Winnie. の本家版を、無料で公開するための構成です。
 
-- 見た目：v1.1.1 統合版（クリーム／ピーチ／緑 #07B123）
+- 公開中：https://winnie-r8ug.onrender.com/（Render無料＋Neon DB、branch `render-neon` から自動デプロイ）
+- 見た目：黒板背景（深緑の板面＋木枠、チョーク文字、緑 #07B123）。スマホ・PC両対応、枠内スクロール
+- 機能：6ルーム（りんりん／れんれん／るんるん／らんらん／ろんろん／名無しさん）、QRカメラ読み取り、コード一致でチャット、るんるんは全ルームの利用履歴を元に相手を探す
 - サーバー：Express + PostgreSQL（Neon）。テーブルは専用スキーマ `winnie` に自動作成されます
   （ASSIE AI HUB の `bridge` / `assie_ai` テーブルとは混ざりません）
 - 置き場所：Render 無料Webサービス
@@ -37,7 +39,7 @@
 
 ```bash
 npm install
-npm test   # pg-mem（Postgres互換のメモリ内DB）で49項目を検証
+npm test   # pg-mem（Postgres互換のメモリ内DB）で63項目を検証
 DATABASE_URL=postgresql://... ADMIN_PASSWORD=... npm start
 ```
 

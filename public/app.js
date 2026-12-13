@@ -105,7 +105,17 @@ function showView(v) {
 }
 
 /* ---------- プロフィール ---------- */
-const DEFAULT_ICON = 'icons/icon-192.webp?v=26';
+/* QR画像が読み込めなかったら、キャッシュを避けて1回だけ取り直す */
+for (const id of ['#myQr', '#rinrinQr']) {
+  const img = $(id);
+  img.addEventListener('error', () => {
+    if (!img.src || img.dataset.retried) return;
+    img.dataset.retried = '1';
+    img.src = img.src + (img.src.includes('?') ? '&' : '?') + 'retry=' + Date.now();
+  });
+  img.addEventListener('load', () => { delete img.dataset.retried; });
+}
+const DEFAULT_ICON = 'icons/icon-192.webp?v=27';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();

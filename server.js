@@ -404,7 +404,7 @@ function createApp(pool) {
     if (!data || data.length > 300) return res.status(400).end();
     try {
       res.set('Cache-Control', 'public, max-age=604800, immutable');
-      res.type('image/svg+xml').send(await QRCode.toString(data, { type: 'svg', margin: 1, width: 260 }));
+      res.type('image/svg+xml').send(await QRCode.toString(data, { type: 'svg', margin: 2, width: 480 }));
     } catch { res.status(500).end(); }
   }));
 
