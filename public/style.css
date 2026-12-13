@@ -25,7 +25,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-html { scroll-padding-top: 76px; scroll-padding-bottom: 112px; -webkit-text-size-adjust: 100%; }
+html { scroll-padding-top: 76px; scroll-padding-bottom: 122px; -webkit-text-size-adjust: 100%; }
 body {
   background-color: var(--bg);
   /* 黒板：消し跡のムラとチョークの粉 */
@@ -42,7 +42,7 @@ body {
   color: var(--ink);
   font-family: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-size: 17px; line-height: 1.65;
-  padding-bottom: calc(104px + env(safe-area-inset-bottom));
+  padding-bottom: calc(114px + env(safe-area-inset-bottom));
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
 }
@@ -216,7 +216,7 @@ select.input {
 .msg.faded { opacity: 0.65; font-style: italic; }
 .chat-form {
   display: flex; gap: 8px; margin-top: 10px;
-  position: sticky; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 5;
+  position: sticky; bottom: calc(94px + env(safe-area-inset-bottom)); z-index: 5;
   background: rgba(24, 44, 34, 0.96); border-radius: 999px; padding: 4px;
 }
 body.keyboard-open .chat-form { bottom: 8px; }
@@ -232,30 +232,46 @@ body.keyboard-open .chat-form { bottom: 8px; }
   border-radius: 999px; font-size: 12px; font-weight: 700; padding: 2px 10px; margin-right: 6px;
 }
 
-/* 浮かぶピル型タブバー */
+/* タブバー：ホームのルームカードに合わせる（2026-12-13 ユーザー指示）
+ * 深緑の半透明地＋淡い枠線＋大きめの角丸、アイコンは丸チップ、
+ * 見出し色（明るい緑）と本文色（白）をそのまま使う。 */
 #tabbar {
-  position: fixed; left: 6px; right: 6px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 40;
+  position: fixed; left: 6px; right: 6px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 40;
   display: grid; grid-template-columns: repeat(6, 1fr) 1.28fr; gap: 3px;
-  background: rgba(22, 40, 31, 0.96);
-  border: 2px solid var(--line); border-radius: 999px;
-  box-shadow: var(--shadow-lg); padding: 5px;
-  max-width: 740px; margin: 0 auto;
+  background: rgba(38, 64, 51, 0.88);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border: 2px solid var(--line); border-radius: 26px;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3); padding: 6px;
+  max-width: 740px; margin: 0 auto; max-height: calc(100dvh - 36px - env(safe-area-inset-bottom));
   transition: transform 0.25s ease, opacity 0.25s ease;
 }
 body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 0; pointer-events: none; }
 #tabbar .tab {
-  min-width: 0; color: #d9ecd4;
-  /* PC版と同じ中抜きピル：非選択は淡緑の枠線＋暗い地 */
-  background: rgba(255, 255, 255, 0.02);
-  border: 2px solid rgba(139, 232, 155, 0.55);
-  border-radius: 999px; padding: 8px 1px; font-size: clamp(8.5px, 2.26vw, 12px); letter-spacing: -0.01em;
-  font-weight: 700; cursor: pointer; min-height: 46px; user-select: none; -webkit-user-select: none; white-space: nowrap;
-  display: flex; align-items: center; justify-content: center;
+  min-width: 0; color: var(--ink);
+  background: transparent; border: none; border-radius: 20px;
+  padding: 5px 1px 4px; font-size: clamp(8.5px, 2.26vw, 12px); letter-spacing: -0.01em;
+  font-weight: 700; cursor: pointer; min-height: 54px; user-select: none; -webkit-user-select: none; white-space: nowrap;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
 }
 #tabbar .tab:active { transform: scale(0.96); }
-/* 選択中だけ緑塗りピル＋白文字 */
-#tabbar .tab.active { color: #fff; background: linear-gradient(180deg, #1cc93a, var(--green)); border-color: transparent; font-weight: 800; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 3px 8px rgba(7, 177, 35, 0.45); }
+/* アイコンはカードと同じ丸チップ（淡い地＋淡い枠線） */
+#tabbar .tab-icon {
+  width: 30px; height: 30px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--green-ink); background: var(--mint);
+  border: 2px solid var(--line);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+#tabbar .tab-icon svg { width: 17px; height: 17px; display: block; }
+#tabbar .tab-label { line-height: 1.2; }
+/* 選択中：チップは緑塗り＋白アイコン、ラベルはカード見出しの明るい緑 */
+#tabbar .tab.active { color: var(--green-deep); font-weight: 800; }
+#tabbar .tab.active .tab-icon {
+  color: #fff; background: linear-gradient(180deg, #1cc93a, var(--green));
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 3px 8px rgba(7, 177, 35, 0.45);
+}
 
 .modal {
   position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, 0.55);
@@ -300,9 +316,11 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
     left: calc(18px + env(safe-area-inset-left));
     right: calc(18px + env(safe-area-inset-right));
     bottom: calc(18px + env(safe-area-inset-bottom));
-    gap: 2px; padding: 4px; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+    gap: 2px; padding: 5px; border-radius: 22px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   }
-  #tabbar .tab { overflow: hidden; font-size: clamp(7px, 2.26vw, 12px); }
+  #tabbar .tab { overflow: hidden; font-size: clamp(7px, 2.26vw, 12px); min-height: 50px; padding: 4px 0 3px; gap: 2px; }
+  #tabbar .tab-icon { width: 27px; height: 27px; }
+  #tabbar .tab-icon svg { width: 15px; height: 15px; }
   .splash, .ended, .modal { inset: 12px; }
   .modal { padding: 10px; }
   .modal-box { max-width: 100%; }
