@@ -3,10 +3,10 @@
  * HTMLは最新を優先しつつ、遅い回線では一定時間でキャッシュ表示に切り替えます。
  * チャットの内容（/api/）はキャッシュしません（QR・アイコン画像は除く）。
  */
-const CACHE = 'winnie-shell-v36';
+const CACHE = 'winnie-shell-v37';
 const SHELL = [
-  './style.css?v=20261213-tab36',
-  './app.js?v=20261213-tab36',
+  './style.css?v=20261213-tab37',
+  './app.js?v=20261213-tab37',
   './manifest.json',
   './splash-828.webp?v=29',
   './icons/icon-192.webp?v=29',
@@ -26,16 +26,10 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    const hadPreviousCache = keys.some((key) => key !== CACHE);
     await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)));
     await self.clients.claim();
-
-    // 旧版を表示中の画面は、新版へ1回だけ自動で切り替える。
-    // 初回インストール時は再読み込みしない。
-    if (hadPreviousCache) {
-      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      await Promise.all(clients.map((client) => client.navigate(client.url).catch(() => null)));
-    }
+    // 強制再読み込みはしません（開いた直後に読み直し＋起動画像で遅く見えるため）。
+    // HTMLは最新優先なので、新版は次回表示から自然に切り替わります。
   })());
 });
 

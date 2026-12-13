@@ -76,6 +76,10 @@ h2 {
   transition: opacity 0.35s ease;
 }
 .splash.fade-out { opacity: 0; pointer-events: none; }
+.splash-hint { position: absolute; left: 0; right: 0; bottom: 28px; text-align: center;
+  color: rgba(247,243,232,.85); font-size: 14px; letter-spacing: .12em;
+  opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+.splash-hint.show { opacity: 1; }
 .splash picture { display: block; width: 100%; height: 100%; }
 .splash img { width: 100%; height: 100%; object-fit: contain; }
 .ended {

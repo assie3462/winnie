@@ -167,8 +167,20 @@ function createApp(pool) {
 
   async function initSchema() { await pool.query(SCHEMA_SQL); }
 
+  /* プロフィールの短時間キャッシュ（スマホ高速化）。
+   * 認証・ポーリングのたびにNeonへ往復すると1回約0.3秒かかるため、
+   * 10秒だけ覚えます。名前・アイコン・合言葉の変更時はすぐ忘れます。 */
+  const profileCache = new Map();
+  function forgetProfile(deviceId) { profileCache.delete(deviceId); }
   async function getProfile(deviceId) {
-    return one(`SELECT * FROM ${T('profiles')} WHERE device_id = $1`, [deviceId]);
+    const hit = profileCache.get(deviceId);
+    if (hit && Date.now() - hit.at < 10000) return hit.profile;
+    const profile = await one(`SELECT * FROM ${T('profiles')} WHERE device_id = $1`, [deviceId]);
+    if (profile) {
+      if (profileCache.size > 500) profileCache.clear();
+      profileCache.set(deviceId, { profile, at: Date.now() });
+    }
+    return profile;
   }
   async function randomAnonId() {
     for (;;) {
@@ -256,6 +268,7 @@ function createApp(pool) {
   async function issueToken(deviceId) {
     const token = crypto.randomBytes(32).toString('base64url');
     await q(`UPDATE ${T('profiles')} SET token_hash = $1 WHERE device_id = $2`, [sha256(token), deviceId]);
+    forgetProfile(deviceId);
     return token;
   }
   function tokenMatches(token, storedHash) {
@@ -409,24 +422,23 @@ function createApp(pool) {
   }
   /* 起動時まとめ取得：プロフィール＋ブロック一覧を1回の通信で返す（スマホの読み込み短縮） */
   app.post('/api/bootstrap', h(async (req, res) => {
-    res.json({
-      profile: publicProfile(req.profile),
-      blocks: await blocksOf(req.deviceId),
-      latestEventId: await latestEventId(req.deviceId),
-    });
+    const [blocks, latest] = await Promise.all([blocksOf(req.deviceId), latestEventId(req.deviceId)]);
+    res.json({ profile: publicProfile(req.profile), blocks, latestEventId: latest });
   }));
   /* お知らせ取得：since より新しい出来事だけ返す。since=-1 は基準位置の確認だけ。 */
   app.get('/api/events', h(async (req, res) => {
     const since = Number(req.query.since);
-    const latest = await latestEventId(req.deviceId);
-    if (!Number.isFinite(since) || since < 0) return res.json({ events: [], latestEventId: latest });
-    const blocked = new Set((await blocksOf(req.deviceId)).map((b) => b.publicId));
-    const rows = (await q(
-      `SELECT e.*, p.display_name, p.anon_id FROM ${T('events')} e
-         LEFT JOIN ${T('profiles')} p ON p.device_id = e.actor_device
-        WHERE e.recipient = $1 AND e.id > $2
-        ORDER BY e.id ASC LIMIT 20`, [req.deviceId, Math.floor(since)]))
-      .filter((e) => !blocked.has(e.actor_public));
+    if (!Number.isFinite(since) || since < 0) {
+      return res.json({ events: [], latestEventId: await latestEventId(req.deviceId) });
+    }
+    const [latest, rows] = await Promise.all([
+      latestEventId(req.deviceId),
+      q(`SELECT e.*, p.display_name, p.anon_id FROM ${T('events')} e
+           LEFT JOIN ${T('profiles')} p ON p.device_id = e.actor_device
+           LEFT JOIN ${T('blocks')} b ON b.device_id = $1 AND b.blocked_public = e.actor_public
+          WHERE e.recipient = $1 AND e.id > $2 AND b.device_id IS NULL
+          ORDER BY e.id ASC LIMIT 20`, [req.deviceId, Math.floor(since)]),
+    ]);
     res.json({
       latestEventId: latest,
       events: rows.map((e) => ({
@@ -444,6 +456,7 @@ function createApp(pool) {
     const name = (req.body && req.body.name != null) ? String(req.body.name).trim() : null;
     if (name && name.length > 24) return res.status(400).json({ error: '名前は24文字まででお願いします。' });
     await q(`UPDATE ${T('profiles')} SET display_name = $1 WHERE device_id = $2`, [name || null, req.deviceId]);
+    forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.post('/api/profile/icon', h(async (req, res) => {
@@ -455,10 +468,12 @@ function createApp(pool) {
     if (buf.length > 4 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎます。' });
     const mime = 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]);
     await q(`UPDATE ${T('profiles')} SET icon_data = $1, icon_mime = $2 WHERE device_id = $3`, [buf, mime, req.deviceId]);
+    forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.delete('/api/profile/icon', h(async (req, res) => {
     await q(`UPDATE ${T('profiles')} SET icon_data = NULL, icon_mime = NULL WHERE device_id = $1`, [req.deviceId]);
+    forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
   }));
   app.get('/api/icon/:publicId', h(async (req, res) => {
@@ -530,9 +545,12 @@ function createApp(pool) {
     const rows = await q(
       `SELECT * FROM ${T('messages')} WHERE channel_type = $1 AND channel_id = $2 AND deleted = 0 AND hidden = 0 ORDER BY id ASC LIMIT 500`,
       [type, acc.channelId || id]);
+    const blockedDevices = new Set((await q(
+      `SELECT blocked_device FROM ${T('blocks')} WHERE device_id = $1`, [req.deviceId]))
+      .map((b) => b.blocked_device));
     const out = [];
     for (const r of rows) {
-      if (r.sender !== req.deviceId && (await isBlockedBy(req.deviceId, r.sender))) continue;
+      if (r.sender !== req.deviceId && blockedDevices.has(r.sender)) continue;
       out.push({
         id: r.id, mine: r.sender === req.deviceId, label: r.sender_label,
         senderPublic: r.sender_public,
@@ -816,6 +834,7 @@ function createApp(pool) {
       for (let i = 0; i < 20; i++) {
         try {
           await q(`UPDATE ${T('profiles')} SET runrun_id = $1 WHERE device_id = $2`, [await randomAnonId(), deviceId]);
+          forgetProfile(deviceId);
           break;
         } catch (e) { if (e.code !== '23505') throw e; }
       }
@@ -1187,7 +1206,9 @@ async function main() {
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: false },
-    max: 5,
+    max: 10,
+    keepAlive: true,
+    idleTimeoutMillis: 60000,
   });
   const { app, initSchema, cleanup } = createApp(pool);
   await initSchema();

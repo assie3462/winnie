@@ -72,12 +72,29 @@ let myProfile = null;
 const chats = {}; // key -> {type,id,el,poll}
 let activeView = 'home';
 
-/* ---------- 起動時の画像（5秒） ---------- */
+/* ---------- 起動時の画像 ----------
+ * 表示時間は3.5秒（ユーザー指定）。タップですぐ進めます。
+ * 読み込みは裏で進み、3.5秒たてば読み込み中でも先に画面を出します。 */
 function hideSplash(el) {
   el.classList.add('fade-out');
   setTimeout(() => { el.classList.add('hidden'); el.classList.remove('fade-out'); }, 380);
 }
-setTimeout(() => hideSplash($('#splash')), 5000);
+const splashStart = Date.now();
+let splashDone = false;
+function finishSplash() {
+  if (splashDone) return;
+  splashDone = true;
+  hideSplash($('#splash'));
+}
+$('#splash').addEventListener('click', finishSplash);
+setTimeout(() => { const hint = $('.splash-hint'); if (hint) hint.classList.add('show'); }, 1200);
+setTimeout(finishSplash, 3500);
+let markReady;
+const appReady = new Promise((resolve) => { markReady = resolve; });
+appReady.then(() => {
+  const wait = Math.max(0, 3500 - (Date.now() - splashStart));
+  setTimeout(finishSplash, wait);
+});
 window.addEventListener('load', () => {
   const registerSw = () => {
     if ('serviceWorker' in navigator) {
@@ -91,7 +108,7 @@ window.addEventListener('load', () => {
 });
 
 /* ---------- 終了ボタン ---------- */
-/* 閉じる：画像を5秒表示してからトップページへ戻ります。タップでスキップできます */
+/* 閉じる：画像を3.5秒表示してからトップページへ戻ります。タップでスキップできます */
 let endTimer = null;
 function finishClose() {
   if (endTimer) { clearTimeout(endTimer); endTimer = null; }
@@ -103,7 +120,7 @@ $('#closeBtn').addEventListener('click', () => {
   const el = $('#endSplash');
   el.classList.remove('hidden', 'fade-out');
   if (endTimer) clearTimeout(endTimer);
-  endTimer = setTimeout(finishClose, 5000);
+  endTimer = setTimeout(finishClose, 3500);
 });
 $('#endSplash').addEventListener('click', finishClose);
 
@@ -1093,7 +1110,7 @@ function showNotice(ev) {
   if (activeView === 'rinrin') loadRinrinMine();
 }
 async function pollEvents() {
-  if (eventPolling || lastEventId == null) return;
+  if (eventPolling || lastEventId == null || document.hidden) return;
   eventPolling = true;
   try {
     const r = await api(`/api/events?since=${lastEventId}`);
@@ -1185,4 +1202,5 @@ $('#aboutClose').addEventListener('click', () => {
     startEventPolling(null);
   }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
+  markReady();
 })();
