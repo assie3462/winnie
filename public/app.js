@@ -1,5 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
+const APP_TAB = 47; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -52,15 +53,26 @@ async function api(path, opts = {}, retried = false) {
       deviceToken = '';
       store.set('winnie_device', deviceId);
       store.remove('winnie_token');
+      /* 新しい端末になったので、前の端末のお知らせ位置は引き継がない */
+      store.remove('winnie_last_event');
+      if (typeof lastEventId !== 'undefined') lastEventId = null;
       const result = await api(path, opts, true);
       loadProfile().catch(() => {});
       return result;
     }
-    throw new Error(data.error || 'うまくいきませんでした。');
+    const err = new Error(data.error || 'うまくいきませんでした。');
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', body: body || {} });
+/* ボタンの二重押し防止：処理中は押せなくし、終わったら戻す */
+async function busy(btn, fn) {
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  try { return await fn(); } finally { if (btn) btn.disabled = false; }
+}
 
 /* 合言葉（トークン）の作り直し：サーバーに新しい合言葉を発行してもらいます。
    受け取った新しい合言葉は、api() が自動でこの端末に覚え直します（古い合言葉は使えなくなります）。 */
@@ -95,10 +107,36 @@ appReady.then(() => {
   const wait = Math.max(0, 3500 - (Date.now() - splashStart));
   setTimeout(finishSplash, wait);
 });
+/* 新しい版が出ていたら、古い画面のままにならないよう1回だけ自動で読み直します。
+ * 同じ版では繰り返さないので、起動画像がループすることはありません。 */
+function reloadForNewVersion(tab) {
+  try {
+    const key = 'winnie_reloaded_tab' + tab;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+  } catch {}
+  location.reload();
+}
+async function checkAppVersion() {
+  try {
+    const r = await fetch('healthz?vcheck=' + Date.now(), { cache: 'no-store' });
+    const d = await r.json();
+    const m = String((d && d.version) || '').match(/tab(\d+)/);
+    if (m && Number(m[1]) > APP_TAB) reloadForNewVersion(m[1]);
+  } catch {}
+}
 window.addEventListener('load', () => {
+  checkAppVersion();
+  setInterval(checkAppVersion, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
   const registerSw = () => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController) reloadForNewVersion(APP_TAB);
+      });
+      /* 版ごとにURLを変え、スマホでも更新を確実に取りに行かせます */
+      navigator.serviceWorker.register('sw.js?v=' + APP_TAB, { updateViaCache: 'none' })
         .then((registration) => { window.__winnieSwRegistration = registration; registration.update(); })
         .catch(() => {});
     }
@@ -198,15 +236,29 @@ $('#nameReset').addEventListener('click', async () => {
 });
 $('#iconInput').addEventListener('change', (ev) => {
   const f = ev.target.files[0];
+  ev.target.value = '';
   if (!f) return;
-  const reader = new FileReader();
-  reader.onload = async () => {
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) {
+    alert('この画像は使えません。PNG・JPEG・WebPの画像を選んでください。');
+    return;
+  }
+  /* スマホ写真は大きいので、512px以下に縮めてから送る（大きすぎて失敗しないように） */
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = async () => {
+    URL.revokeObjectURL(url);
     try {
-      myProfile = await post('/api/profile/icon', { dataUrl: reader.result });
+      const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      myProfile = await post('/api/profile/icon', { dataUrl: canvas.toDataURL('image/png') });
       renderProfile();
     } catch (e) { alert(e.message); }
   };
-  reader.readAsDataURL(f);
+  img.onerror = () => { URL.revokeObjectURL(url); alert('画像を読み取れませんでした。別の画像でお試しください。'); };
+  img.src = url;
 });
 $('#iconDelete').addEventListener('click', async () => {
   try {
@@ -285,7 +337,16 @@ async function scanWithCamera(videoEl, btnEl, onText, qrImgEl) {
   try { await videoEl.play(); } catch {}
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const detector = useDetector ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  let detector = null;
+  if (useDetector) {
+    try { detector = new BarcodeDetector({ formats: ['qr_code'] }); }
+    catch { detector = null; }
+  }
+  if (!detector && !window.jsQR && !(await loadJsQr())) {
+    stop();
+    alert('読み取りの準備ができませんでした。コードの文字を入れてください。');
+    return;
+  }
   timer = setTimeout(stop, 60000);
   const tick = async () => {
     if (stopped) return;
@@ -322,9 +383,15 @@ $('#cameraBtn').addEventListener('click', (ev) => {
 $('#scanBtn').addEventListener('click', doScan);
 /* 交換コードを読み取ったら、れんれん（グループ）かろんろん（1対1）か選んでもらいます */
 let pendingScan = null; // { payload, result } result は交換処理の結果（選び直しでも使い回します）
+let scanning = false;
 async function doScan() {
+  if (scanning) return;
   const v = $('#scanInput').value.trim();
   if (!v) return;
+  scanning = true;
+  try { await doScanInner(v); } finally { scanning = false; }
+}
+async function doScanInner(v) {
   if (v.startsWith('WINNIE-ROOM:')) { // りんりんルーム招待はそのまま入室
     hideScanChoice();
     showView('rinrin');
@@ -360,10 +427,13 @@ $('#choiceCancel').addEventListener('click', () => {
   $('#scanInput').value = '';
   $('#scanMsg').textContent = '';
 });
-async function runExchange() {
+async function runExchange(choice) {
   if (!pendingScan) return null;
-  if (!pendingScan.result) {
-    pendingScan.result = await post('/api/qr/scan', { payload: pendingScan.payload });
+  /* 選んだルーム（ろんろん／れんれん）もサーバーへ伝え、受け取った側の画面を
+     そのチャットへすぐ切り替えてもらう。選び直したら伝え直す。 */
+  if (!pendingScan.result || pendingScan.choice !== choice) {
+    pendingScan.result = await post('/api/qr/scan', { payload: pendingScan.payload, choice });
+    pendingScan.choice = choice;
     loadBlocks();
   }
   return pendingScan.result;
@@ -373,7 +443,7 @@ function exchangeWaitMsg(r) {
 }
 $('#choiceRonron').addEventListener('click', async () => {
   try {
-    const r = await runExchange();
+    const r = await runExchange('ronron');
     if (!r) return;
     if (!r.established) { exchangeWaitMsg(r); return; }
     const partner = r.partner;
@@ -386,7 +456,7 @@ $('#choiceRonron').addEventListener('click', async () => {
 });
 $('#choiceRenren').addEventListener('click', async () => {
   try {
-    const r = await runExchange();
+    const r = await runExchange('renren');
     if (!r) return;
     if (!r.established) { exchangeWaitMsg(r); return; }
     $('#scanMsg').textContent = `${r.partner.label} さんと交換が成立しました。招待するグループを選んでください。`;
@@ -530,71 +600,382 @@ function createChat(container, type, id, title) {
   container.innerHTML = '';
   const box = document.createElement('div');
   box.className = 'chat';
+  const voiceOk = ['room', 'group', 'match', 'pair', 'ranran'].includes(type); // 掲示板以外すべて
   box.innerHTML = `
     <div class="chat-title"></div>
     <div class="messages"></div>
     <form class="chat-form">
       <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
+      ${voiceOk ? '<button type="button" class="voice-call-btn" aria-label="音声チャットを始める">音声</button>' : ''}
       <button class="btn" type="submit">送る</button>
-    </form>`;
+    </form>
+    ${voiceOk ? `<div class="voice-inline">
+      <span class="voice-wave hidden" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="voice-status">音声ボタンで通話っぽく話せます。話し終わると自動で届きます。</span>
+      <button type="button" class="btn small voice-retry hidden">もう一度送る</button>
+    </div>` : ''}`;
+  let voicePanel = null;
   box.querySelector('.chat-title').textContent = title;
   container.appendChild(box);
+  if (voiceOk) voicePanel = setupVoicePanel(box, type, id, {
+    refresh: () => refresh(),
+    onSent: () => { forceScroll = true; refresh(true); },
+  });
   const input = box.querySelector('input');
   const messagesEl = box.querySelector('.messages');
 
   let lastSignature = '';
   let refreshing = false;
-  async function refresh() {
+  let hasLoaded = false;
+  let forceScroll = false;
+  async function refresh(force) {
     if (refreshing || document.hidden) return;
     refreshing = true;
     try {
       const r = await api(`/api/messages?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
       const signature = JSON.stringify(r.messages);
-      if (signature === lastSignature) return; // 変わっていなければ描き直さない（ガタつき防止）
-      const firstLoad = lastSignature === '';
+      if (!force && signature === lastSignature) return; // 変わっていなければ描き直さない（ガタつき防止）
+      const firstLoad = !hasLoaded;
+      hasLoaded = true;
       const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
       lastSignature = signature;
       messagesEl.innerHTML = '';
       r.messages.forEach((m) => { const el = renderMessage(m, refresh, type); if (el) messagesEl.appendChild(el); });
-      // 読んでいる最中（上へスクロール中）は位置を保ち、最下部付近か初回だけ最新へ
-      if (firstLoad || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
+      if (voicePanel) voicePanel.onNewMessages(r.messages, firstLoad);
+      // 読んでいる最中（上へスクロール中）は位置を保つ。自分の送信直後は必ず最新（吹き出し）へ
+      if (firstLoad || nearBottom || forceScroll) messagesEl.scrollTop = messagesEl.scrollHeight;
+      forceScroll = false;
     } catch (e) {
-      messagesEl.innerHTML = `<div class="small-note">${e.message}</div>`;
-      stopChat(key);
+      /* 一時的な通信失敗では止めない（次の確認で自動で戻る）。
+         入れない場所（403/404）の時だけ案内して確認を止める。 */
+      if (e.status === 403 || e.status === 404) {
+        messagesEl.innerHTML = '';
+        const note = document.createElement('div');
+        note.className = 'small-note';
+        note.textContent = e.message;
+        messagesEl.appendChild(note);
+        stopChat(key);
+      }
     } finally { refreshing = false; }
   }
+  let sending = false;
   box.querySelector('form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || sending) return; // 連打で同じ文章が二重に送られないように
     confirmSend(text, async () => {
+      sending = true;
+      const sendBtn = box.querySelector('button[type="submit"]');
+      sendBtn.disabled = true;
       input.value = '';
       const temp = renderMessage({ mine: true, body: text, createdAt: new Date().toISOString(), label: '' }, refresh, type);
       if (temp) { temp.classList.add('sending'); messagesEl.appendChild(temp); messagesEl.scrollTop = messagesEl.scrollHeight; }
       try {
         await post('/api/messages', { type, id, body: text });
-        lastSignature = '';
-        refresh();
+        forceScroll = true;
+        refresh(true);
       } catch (e) {
         if (temp) temp.remove();
         input.value = text;
         alert(e.message);
+      } finally {
+        sending = false;
+        sendBtn.disabled = false;
       }
     });
   });
   const poll = setInterval(refresh, 1500);
-  chats[key] = { poll, container, refresh };
+  chats[key] = { poll, container, refresh, voicePanel };
   refresh();
   return key;
 }
 function stopChat(key) {
-  if (chats[key]) { clearInterval(chats[key].poll); delete chats[key]; }
+  if (chats[key]) {
+    clearInterval(chats[key].poll);
+    if (chats[key].voicePanel) chats[key].voicePanel.endCall(true);
+    delete chats[key];
+  }
 }
 function stopAllChats() { Object.keys(chats).forEach(stopChat); }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) Object.values(chats).forEach((c) => c.refresh && c.refresh());
 });
 
+
+/* ---------- 音声チャット（別画面なし・チャット画面のまま） ----------
+ * 音声ボタン（送るの左）を押すとその場で始まり、話し終わると自動で届きます。
+ * もう一度押すと終わります。相手も音声中なら、届いた声が自動で流れます。 */
+let playingAudio = null; // { id, el, btn }
+function stopPlayingAudio() {
+  if (!playingAudio) return;
+  try { playingAudio.el.pause(); } catch {}
+  if (playingAudio.btn) {
+    playingAudio.btn.textContent = '▶';
+    playingAudio.btn.classList.remove('playing');
+    const bars = playingAudio.btn.parentElement && playingAudio.btn.parentElement.querySelector('.voice-bars');
+    if (bars) bars.classList.remove('playing');
+  }
+  playingAudio = null;
+}
+async function togglePlayAudio(m, btn) {
+  if (playingAudio && playingAudio.id === m.id) { stopPlayingAudio(); return; }
+  stopPlayingAudio();
+  btn.textContent = '…';
+  try {
+    const headers = { 'x-device-id': deviceId };
+    if (deviceToken) headers['x-device-token'] = deviceToken;
+    const res = await fetch(`/api/messages/${m.id}/audio`, { headers });
+    if (!res.ok) throw new Error('音声を聞けませんでした。');
+    const url = URL.createObjectURL(await res.blob());
+    const el = new Audio(url);
+    playingAudio = { id: m.id, el, btn };
+    btn.textContent = '■';
+    btn.classList.add('playing');
+    const bars = btn.parentElement.querySelector('.voice-bars');
+    if (bars) bars.classList.add('playing');
+    el.addEventListener('ended', () => { URL.revokeObjectURL(url); stopPlayingAudio(); });
+    el.addEventListener('error', () => { URL.revokeObjectURL(url); stopPlayingAudio(); });
+    await el.play();
+  } catch (e) {
+    btn.textContent = '▶';
+    alert(e && e.name === 'NotSupportedError'
+      ? 'この端末ではこの音声を再生できませんでした。相手の方に、もう一度話してもらってください。'
+      : (e.message || '音声を聞けませんでした。'));
+  }
+}
+async function blobToBase64(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+function setupVoicePanel(box, type, id, hooks) {
+  const refreshChat = hooks.refresh;
+  const onSent = hooks.onSent;
+  const callBtn = box.querySelector('.voice-call-btn');
+  const inline = box.querySelector('.voice-inline');
+  const wave = box.querySelector('.voice-wave');
+  const status = box.querySelector('.voice-status');
+  const retryBtn = box.querySelector('.voice-retry');
+  const bars = [...box.querySelectorAll('.voice-wave i')];
+  const supported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  const seenAudio = new Set();
+  const playQueue = [];
+  let callActive = false, playingCall = false;
+  let stream = null, recorder = null, chunks = [], segStart = 0;
+  let speechSeen = false, lastSpeechAt = 0, noiseFloor = 0.02, level = 0;
+  let audioCtx = null, raf = 0, vadTimer = null, refreshTimer = null;
+  let sendChain = Promise.resolve(), pendingRetry = null, discardNext = false;
+
+  const setBars = (lv) => {
+    bars.forEach((b, i) => {
+      const wave = 0.35 + 0.65 * Math.abs(Math.sin((i / bars.length) * Math.PI));
+      b.style.transform = `scaleY(${Math.max(0.15, Math.min(1, lv * wave + 0.12))})`;
+    });
+  };
+  setBars(0.18);
+  if (!supported) {
+    callBtn.disabled = true;
+    callBtn.classList.add('unsupported');
+    status.textContent = 'この端末では音声は使えません。文字で送ってください。';
+    return { onNewMessages() {}, endCall() {} };
+  }
+  function idleStatus() {
+    if (!callActive) return;
+    if (playingCall) status.textContent = '相手の声が流れています…';
+    else status.textContent = '聞いています…（音声ボタンで終わります）';
+  }
+  function pickMime() {
+    const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    /* iPhoneはwebmを再生できないため、どの端末でもmp4/aacを優先します */
+    const list = isIOS
+      ? ['audio/mp4', 'audio/aac', 'audio/webm']
+      : ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+    return list.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } });
+  }
+  function makeRecorder() {
+    const mime = pickMime();
+    const tries = [
+      mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined,
+      mime ? { mimeType: mime } : undefined,
+      undefined,
+    ];
+    for (const opts of tries) {
+      try { return new MediaRecorder(stream, opts); } catch {}
+    }
+    return null;
+  }
+  async function sendSegment(seg, isRetry) {
+    try {
+      if (callActive && !playingCall) status.textContent = '声を届けています…';
+      const audioBase64 = await blobToBase64(seg.blob);
+      await post('/api/messages', {
+        type, id, audioBase64, audioMime: seg.blob.type || '', audioSeconds: seg.seconds, voiceCall: true,
+      });
+      pendingRetry = null;
+      retryBtn.classList.add('hidden');
+      onSent(); // 送信後は吹き出しがすぐ見える位置まで自動でスクロール
+      idleStatus();
+    } catch (e) {
+      if (!isRetry) {
+        await new Promise((r) => setTimeout(r, 1500));
+        return sendSegment(seg, true);
+      }
+      pendingRetry = seg;
+      retryBtn.classList.remove('hidden');
+      status.textContent = `送れませんでした（${e.message || '通信の調子が悪いようです'}）。「もう一度送る」を押してください。通話は続けられます。`;
+    }
+  }
+  function queueSegment(blob, seconds) {
+    if (!blob || blob.size < 600) return; // 無音・空っぽは送らない
+    const seg = { blob, seconds };
+    sendChain = sendChain.then(() => sendSegment(seg, false)).catch(() => {});
+  }
+  function startSegment() {
+    if (!callActive || !stream) return;
+    recorder = makeRecorder();
+    if (!recorder) { status.textContent = 'この端末では音声は使えません。文字で送ってください。'; endCall(true); return; }
+    chunks = []; speechSeen = false; segStart = Date.now(); lastSpeechAt = segStart;
+    recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+    recorder.addEventListener('stop', () => {
+      const seconds = Math.max(1, Math.round((Date.now() - segStart) / 1000));
+      const hadSpeech = speechSeen && !discardNext;
+      discardNext = false;
+      const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || '' });
+      recorder = null;
+      if (hadSpeech) queueSegment(blob, seconds);
+      if (callActive) startSegment();
+    });
+    try { recorder.start(); } catch { /* 次の区切りで立て直す */ }
+  }
+  function vadTick() {
+    if (!callActive) return;
+    const now = Date.now();
+    const threshold = Math.max(0.045, noiseFloor * 2.6);
+    if (!playingCall && level > threshold) { speechSeen = true; lastSpeechAt = now; }
+    else if (level < noiseFloor) noiseFloor = Math.max(0.008, noiseFloor * 0.98 + level * 0.02);
+    if (!recorder || recorder.state !== 'recording') return;
+    const dur = now - segStart;
+    /* 話し終わり（約0.9秒の静けさ）で自動送信。長く話しても12秒ごとに届きます */
+    if (speechSeen && dur > 700 && now - lastSpeechAt > 900) recorder.stop();
+    else if (dur >= 12000) recorder.stop();
+    else if (!speechSeen && dur >= 6000) { discardNext = true; recorder.stop(); }
+  }
+  async function playNext() {
+    if (playingCall || !playQueue.length) return;
+    const m = playQueue.shift();
+    playingCall = true;
+    idleStatus();
+    inline.classList.add('speaking');
+    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // 反響防止
+    try {
+      const headers = { 'x-device-id': deviceId };
+      if (deviceToken) headers['x-device-token'] = deviceToken;
+      const res = await fetch(`/api/messages/${m.id}/audio`, { headers });
+      if (!res.ok) throw new Error('fetch');
+      const url = URL.createObjectURL(await res.blob());
+      const el = new Audio(url);
+      await new Promise((resolve, reject) => {
+        el.addEventListener('ended', resolve);
+        el.addEventListener('error', reject);
+        el.play().catch(reject);
+      });
+      URL.revokeObjectURL(url);
+    } catch {
+      status.textContent = '相手の声が届きました。下の▶ボタンで聞いてください。';
+    } finally {
+      playingCall = false;
+      inline.classList.remove('speaking');
+      if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = true; });
+      if (callActive) idleStatus();
+      playNext();
+    }
+  }
+  function onNewMessages(messages, firstLoad) {
+    for (const m of messages) {
+      if (!m.audioSeconds || seenAudio.has(m.id)) continue;
+      seenAudio.add(m.id);
+      /* 通話中の相手の声だけ自動再生（開いた直後の過去分は鳴らさない） */
+      if (!firstLoad && !m.mine && callActive) { playQueue.push(m); playNext(); }
+    }
+  }
+  async function startCall() {
+    stopPlayingAudio();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch {
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch {
+        status.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
+        return;
+      }
+    }
+    callActive = true;
+    wave.classList.remove('hidden'); // 別画面にせず、入力欄まわりに小さく表示
+    inline.classList.add('recording');
+    callBtn.classList.add('in-call');
+    callBtn.setAttribute('aria-label', '音声チャットを終わる');
+    idleStatus();
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      audioCtx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!callActive) return;
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const v of data) { const d = (v - 128) / 128; sum += d * d; }
+        level = Math.sqrt(sum / data.length);
+        setBars(Math.min(1, level * 4));
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch {}
+    vadTimer = setInterval(vadTick, 100);
+    refreshTimer = setInterval(refreshChat, 800); // 相手の声を早く受け取る
+    startSegment();
+  }
+  function endCall(silent) {
+    if (!callActive && !stream) return;
+    const wasActive = callActive;
+    callActive = false;
+    if (vadTimer) clearInterval(vadTimer);
+    if (refreshTimer) clearInterval(refreshTimer);
+    vadTimer = refreshTimer = null;
+    cancelAnimationFrame(raf);
+    if (recorder && recorder.state === 'recording') {
+      try { recorder.stop(); } catch {} // 最後のひとことは送ってから終わる
+    }
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    playQueue.length = 0;
+    wave.classList.add('hidden');
+    inline.classList.remove('recording', 'speaking');
+    callBtn.classList.remove('in-call');
+    callBtn.textContent = '音声';
+    callBtn.setAttribute('aria-label', '音声チャットを始める');
+    setBars(0.18);
+    if (wasActive && !silent) status.textContent = '通話を終わりました。音声ボタンでまた話せます。';
+  }
+  callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); });
+  retryBtn.addEventListener('click', () => {
+    if (!pendingRetry) return;
+    const seg = pendingRetry; pendingRetry = null;
+    retryBtn.classList.add('hidden');
+    status.textContent = 'もう一度送っています…';
+    sendChain = sendChain.then(() => sendSegment(seg, false)).catch(() => {});
+  });
+  return { onNewMessages, endCall };
+}
 function renderMessage(m, refresh, type) {
   if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
   const d = document.createElement('div');
@@ -605,10 +986,35 @@ function renderMessage(m, refresh, type) {
   // 自分の吹き出しは名前を出さず時刻だけ（掲示板は投稿者表示を従来どおり残す）
   meta.textContent = (m.mine && type !== 'thread') ? time : m.label + ' ・ ' + time;
   d.appendChild(meta);
-  const body = document.createElement('div');
-  body.className = 'body';
-  body.textContent = m.body;
-  d.appendChild(body);
+  if (m.audioSeconds) {
+    const voice = document.createElement('div');
+    voice.className = 'voice-msg';
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'voice-play-btn';
+    play.textContent = '▶';
+    play.setAttribute('aria-label', '音声を聞く');
+    play.addEventListener('click', () => togglePlayAudio(m, play));
+    const barsEl = document.createElement('span');
+    barsEl.className = 'voice-bars';
+    barsEl.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 12; i++) {
+      const bar = document.createElement('i');
+      bar.style.height = `${8 + Math.round(14 * Math.abs(Math.sin(i * 1.7)))}px`;
+      barsEl.appendChild(bar);
+    }
+    const sec = document.createElement('span');
+    sec.className = 'voice-seconds';
+    sec.textContent = `${m.audioSeconds}秒`;
+    voice.append(play, barsEl, sec);
+    d.appendChild(voice);
+  }
+  if (m.body) {
+    const body = document.createElement('div');
+    body.className = 'body';
+    body.textContent = m.body;
+    d.appendChild(body);
+  }
   const tools = document.createElement('div');
   tools.className = 'tools';
   if (m.mine) {
@@ -642,7 +1048,7 @@ function renderMessage(m, refresh, type) {
 
 /* ---------- りんりんルーム ---------- */
 let currentRinrin = null;
-$('#rinrinCreate').addEventListener('click', async () => {
+$('#rinrinCreate').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
   try {
     const r = await post('/api/rinrin/create');
     $('#rinrinInvite').classList.remove('hidden');
@@ -651,7 +1057,7 @@ $('#rinrinCreate').addEventListener('click', async () => {
     openRinrin(r.roomId, r.code);
     loadRinrinMine();
   } catch (e) { alert(e.message); }
-});
+}));
 $('#rinrinJoin').addEventListener('click', joinRinrin);
 $('#rinrinCamera').addEventListener('click', (ev) => {
   scanWithCamera($('#rinrinVideo'), ev.currentTarget, (text) => {
@@ -693,6 +1099,19 @@ function openRinrin(roomId, code) {
     } catch (e) { alert(e.message); }
   });
   chatEl.appendChild(closeBtn);
+  const leaveBtn = document.createElement('button');
+  leaveBtn.className = 'btn ghost small';
+  leaveBtn.textContent = 'ルームから出る（入った方だけ）';
+  leaveBtn.addEventListener('click', async () => {
+    if (!confirm('このルームから出ますか？')) return;
+    try {
+      await post('/api/rinrin/leave', { roomId });
+      stopChat(key);
+      $('#rinrinChat').innerHTML = '';
+      loadRinrinMine();
+    } catch (e) { alert(e.message); }
+  });
+  chatEl.appendChild(leaveBtn);
 }
 async function loadRinrinMine() {
   try {
@@ -714,7 +1133,7 @@ async function loadRinrinMine() {
 }
 
 /* ---------- れんれんルーム ---------- */
-$('#renrenCreate').addEventListener('click', async () => {
+$('#renrenCreate').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
   const name = $('#renrenName').value.trim();
   if (!name) return;
   try {
@@ -724,7 +1143,7 @@ $('#renrenCreate').addEventListener('click', async () => {
     createChat($('#renrenChat'), 'group', String(g.groupId), g.name);
     if (g.code) alert(`グループを作りました。コードは「${g.code}」です。お相手に伝えてください。`);
   } catch (e) { alert(e.message); }
-});
+}));
 $('#renrenJoin').addEventListener('click', async () => {
   const code = $('#renrenCode').value.trim();
   if (!code) return;
@@ -761,6 +1180,19 @@ async function loadGroups() {
       open.textContent = '開く';
       open.addEventListener('click', () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name));
       row.appendChild(open);
+      const leave = document.createElement('button');
+      leave.className = 'btn ghost small';
+      leave.textContent = 'グループから出る';
+      leave.addEventListener('click', async () => {
+        if (!confirm(`「${gr.name}」から出ますか？`)) return;
+        try {
+          await post('/api/groups/leave', { groupId: gr.groupId });
+          stopChat('group:' + gr.groupId);
+          $('#renrenChat').innerHTML = '';
+          loadGroups();
+        } catch (e) { alert(e.message); }
+      });
+      row.appendChild(leave);
       if (p.pairs.length) {
         const sel = document.createElement('select');
         sel.className = 'input';
@@ -855,7 +1287,8 @@ async function startRunrun(opts) {
 async function stopRunrun() {
   $('#view-runrun').classList.remove('chatting');
   clearInterval(runrunPoll);
-  stopAllChats();
+  /* るんるんのチャットだけ止める（他のルームの確認まで止めない） */
+  if (runrunMatchId) stopChat('match:' + runrunMatchId);
   $('#runrunChat').innerHTML = '';
   $('#runrunNext').classList.add('hidden');
   $('#runrunEnd').classList.add('hidden');
@@ -900,7 +1333,8 @@ $('#ranranLoginBtn').addEventListener('click', async () => {
 });
 $('#ranranLogout').addEventListener('click', async () => {
   try { await post('/api/ranran/logout'); } catch {}
-  stopAllChats();
+  stopChat('ranran:main');
+  $('#ranranChat').innerHTML = '';
   loadRanran();
 });
 async function loadRanran() {
@@ -964,17 +1398,17 @@ async function loadBoardMeta() {
     });
   } catch {}
 }
-$('#boardPost').addEventListener('click', async () => {
+$('#boardPost').addEventListener('click', (ev) => {
   const title = $('#boardTitle').value.trim();
   if (!title) return;
-  const send = async () => {
+  const send = () => busy(ev.currentTarget, async () => {
     try {
       const r = await post('/api/board/threads', { category: $('#boardCategory').value, title });
       $('#boardTitle').value = '';
       loadThreads();
       openThread(r.threadId, title);
     } catch (e) { alert(e.message); }
-  };
+  });
   confirmSend(title, send);
 });
 $('#boardSearchBtn').addEventListener('click', loadThreads);
@@ -1046,7 +1480,15 @@ function openFromNotice(ev) {
     if (kind === 'room') { showView('rinrin'); openRinrin(Number(id), ev.refName || ''); }
     else if (kind === 'group') { showView('renren'); createChat($('#renrenChat'), 'group', id, ev.refName || 'グループ'); }
     else if (kind === 'pair') { showView('ronron'); createChat($('#ronronChat'), 'pair', ev.actorPublic, ev.actorLabel + ' さん'); }
-    else if (kind === 'match') { showView('runrun'); }
+    else if (kind === 'match') {
+      showView('runrun');
+      runrunMatchId = Number(id) || null;
+      $('#runrunStatus').textContent = 'お相手が見つかりました。';
+      $('#runrunNext').classList.remove('hidden');
+      $('#runrunEnd').classList.remove('hidden');
+      $('#view-runrun').classList.add('chatting');
+      createChat($('#runrunChat'), 'match', id, 'るんるんルーム');
+    }
   }
 }
 function browserNotify(ev, text) {
@@ -1064,8 +1506,58 @@ function browserNotify(ev, text) {
   }
 }
 function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
+/* ---------- 受け取った側をすぐチャット画面へ ----------
+ * 相手がろんろん／れんれんを選んだら、ボタン待ちにせずそのチャットを開きます。
+ * 入力途中・別のチャット表示中・他ルーム表示中でも切り替えます
+ * （2026-12-13 ユーザー再指摘「すぐチャット画面になるよう直ってな」。
+ *  前回は配慮条件で止まる場合があったため、条件を無くしました）。
+ * 画面が見えていない時だけ通知を出し、戻ってきた時に開きます。
+ * 通知オフでも画面の切り替え自体は行います。 */
+let pendingAutoOpen = null;
+function autoOpenTarget(ev) {
+  /* 旧い画面から読み取られた場合（選んだルームが付いていない exchange）も
+     ろんろんとして開きます。後かられんれん招待が来ればそちらへ切り替わります。 */
+  if (ev.type === 'exchange') return 'pair:' + ev.actorPublic;
+  if (ev.type === 'group_invite' || ev.type === 'group_join') return 'group:' + ev.refId;
+  return null;
+}
+function isFreshAutoOpen(ev, nowMs) {
+  /* 何時間も前の出来事で急に画面が飛ばないよう、自動切替は10分以内のものだけ。
+     古いものはお知らせバーで知らせます。時刻が無いものは新しいものとして扱います。 */
+  if (!ev.createdAt) return true;
+  return (nowMs || Date.now()) - ev.createdAt < 10 * 60 * 1000;
+}
+function prepareAutoOpenSurface() {
+  /* 起動画像・閉じる画像・紹介ページ・カメラが前に出ていても、チャットが見える状態にする */
+  finishSplash();
+  if (endTimer) { clearTimeout(endTimer); endTimer = null; }
+  $('#endSplash').classList.add('hidden');
+  $('#aboutOverlay').classList.add('hidden');
+  if (typeof activeScanStop !== 'undefined' && activeScanStop) activeScanStop();
+}
+function tryAutoOpen(ev) {
+  const targetKey = autoOpenTarget(ev);
+  if (!targetKey || !isFreshAutoOpen(ev)) return false;
+  if (document.hidden) { pendingAutoOpen = ev; return true; }
+  prepareAutoOpenSurface();
+  openFromNotice(ev);
+  pendingAutoOpen = null;
+  return true;
+}
+function retryPendingAutoOpen() {
+  if (!pendingAutoOpen || document.hidden) return;
+  const ev = pendingAutoOpen;
+  try {
+    if (tryAutoOpen(ev)) return;
+  } catch {}
+  pendingAutoOpen = ev; // 失敗したら次の確認でまた開く
+}
 function showNotice(ev) {
   const text = noticeText(ev);
+  /* ろんろん／れんれんは、まず自動でチャット画面へ（通知オフでも切り替える） */
+  let autoOpened = false;
+  try { autoOpened = tryAutoOpen(ev); }
+  catch { pendingAutoOpen = ev; autoOpened = true; }
   if (!notifyEnabled()) {
     /* 通知オフ：バーもブラウザ通知も出さない。一覧の更新（画面の変化）は続ける */
     if (activeView === 'ronron') loadPairs();
@@ -1074,6 +1566,12 @@ function showNotice(ev) {
     return;
   }
   browserNotify(ev, text);
+  if (autoOpened && !document.hidden) {
+    /* チャットへ切り替わったのでバーは出さない。一覧だけ新しくする */
+    if (activeView === 'ronron') loadPairs();
+    if (activeView === 'renren') loadGroups();
+    return;
+  }
   /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
   if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
   const wrap = $('#notices');
@@ -1109,8 +1607,26 @@ function showNotice(ev) {
   if (activeView === 'renren') loadGroups();
   if (activeView === 'rinrin') loadRinrinMine();
 }
+let lastPollAt = 0;
 async function pollEvents() {
-  if (eventPolling || lastEventId == null || document.hidden) return;
+  retryPendingAutoOpen();
+  if (eventPolling) return;
+  if (lastEventId == null) {
+    /* 基準位置がまだ取れていない時は、まず今の位置だけ聞く */
+    eventPolling = true;
+    try {
+      const r = await api('/api/events?since=-1');
+      if (typeof r.latestEventId === 'number') {
+        lastEventId = r.latestEventId;
+        store.set('winnie_last_event', String(lastEventId));
+      }
+    } catch {} finally { eventPolling = false; }
+    return;
+  }
+  /* 画面が見えていない時も、25秒に1回だけ確認する
+     （止めてしまうとブラウザ通知が永遠に出ないため） */
+  if (document.hidden && Date.now() - lastPollAt < 25000) return;
+  lastPollAt = Date.now();
   eventPolling = true;
   try {
     const r = await api(`/api/events?since=${lastEventId}`);
@@ -1123,7 +1639,8 @@ async function pollEvents() {
         if (Date.now() - (lastNoticeAt[key] || 0) < 30000) return;
         lastNoticeAt[key] = Date.now();
       }
-      showNotice(ev);
+      try { showNotice(ev); }
+      catch { if (autoOpenTarget(ev)) pendingAutoOpen = ev; }
     });
     if (typeof r.latestEventId === 'number' && r.latestEventId > lastEventId) {
       lastEventId = r.latestEventId;
@@ -1131,21 +1648,38 @@ async function pollEvents() {
     }
   } catch {} finally { eventPolling = false; }
 }
-function startEventPolling(baseline) {
+async function startEventPolling(baseline) {
   const stored = store.get('winnie_last_event');
   if (stored != null && stored !== '') {
     lastEventId = Number(stored) || 0;
-  } else if (typeof baseline === 'number') {
-    /* 初回は今までの出来事をまとめて出さず、ここから先だけ知らせる */
-    lastEventId = baseline;
-    store.set('winnie_last_event', String(lastEventId));
   } else {
-    lastEventId = 0;
+    /* 初回・保存が消えた直後でも、直前に届いた「つながりました」を取りこぼさないよう、
+       最近の出来事を確認して、10分以内のろんろん／れんれんだけすぐ開きます。
+       それより古いお知らせはまとめて出しません。 */
+    try {
+      const r = await api('/api/events?recent=1');
+      lastEventId = typeof r.latestEventId === 'number' ? r.latestEventId : (baseline || 0);
+      store.set('winnie_last_event', String(lastEventId));
+      const evs = (r.events || []).filter((ev) => autoOpenTarget(ev) && isFreshAutoOpen(ev));
+      if (evs.length) {
+        const ev = evs[evs.length - 1];
+        seenEventIds.add(ev.id);
+        try { tryAutoOpen(ev); } catch { pendingAutoOpen = ev; }
+      }
+    } catch {
+      lastEventId = typeof baseline === 'number' ? baseline : null;
+      if (lastEventId != null) store.set('winnie_last_event', String(lastEventId));
+    }
   }
   pollEvents();
-  setInterval(pollEvents, 3000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollEvents(); });
-  window.addEventListener('focus', pollEvents);
+  /* 表示中は1.5秒ごとに確認し、受け取った側がすぐチャットへ切り替わるようにする */
+  setInterval(pollEvents, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    retryPendingAutoOpen();
+    pollEvents();
+  });
+  window.addEventListener('focus', () => { retryPendingAutoOpen(); pollEvents(); });
 }
 /* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
  * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */
@@ -1188,18 +1722,36 @@ $('#aboutClose').addEventListener('click', () => {
   showView('home');
 });
 
+/* 入力欄でEnterを押したら、隣のボタンを押したことにする */
+[['#scanInput', '#scanBtn'], ['#nameInput', '#nameSave'], ['#rinrinCode', '#rinrinJoin'],
+ ['#renrenName', '#renrenCreate'], ['#renrenCode', '#renrenJoin'],
+ ['#boardTitle', '#boardPost'], ['#boardSearch', '#boardSearchBtn'],
+ ['#choiceGroupName', '#choiceGroupCreate'], ['#ranranId', '#ranranLoginBtn']]
+ .forEach(([inputSel, btnSel]) => {
+   const input = $(inputSel);
+   if (input) input.addEventListener('keydown', (e) => {
+     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $(btnSel).click(); }
+   });
+ });
+
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
-  try {
-    const r = await post('/api/bootstrap');
-    myProfile = r.profile;
-    renderProfile();
-    renderBlocks(r.blocks || []);
-    startEventPolling(r.latestEventId);
-  } catch {
-    await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
-    startEventPolling(null);
+  /* サーバー起床待ち等で失敗しても、自動で再試行して画面を完成させる */
+  let pollingStarted = false;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await post('/api/bootstrap');
+      myProfile = r.profile;
+      renderProfile();
+      renderBlocks(r.blocks || []);
+      if (!pollingStarted) { pollingStarted = true; startEventPolling(r.latestEventId); }
+      break;
+    } catch {
+      $('#myLabel').textContent = '読み込んでいます…少し待ってください';
+      if (!pollingStarted && attempt >= 2) { pollingStarted = true; startEventPolling(null); }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
   }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
   markReady();

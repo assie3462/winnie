@@ -5,10 +5,10 @@
 - 公開中：https://winnie-r8ug.onrender.com/（Render無料＋Neon DB、branch `render-neon` から自動デプロイ）
 - 見た目：黒板背景（深緑の板面＋木枠、チョーク文字、緑 #07B123）。スマホ・PC両対応、枠内スクロール
 - 機能：6ルーム（りんりん／れんれん／るんるん／らんらん／ろんろん／名無しさん）、QRカメラ読み取り、コード一致でチャット、るんるんは全ルームの利用履歴を元に相手を探す
+- 音声チャット：掲示板（名無しさん）以外のすべてのルームで使えます。音声ボタンは入力欄の「送る」の左にあり、別画面には切り替わりません。話し終わると自動で届き、相手も音声中なら自動で再生されます
 - サーバー：Express + PostgreSQL（Neon）。テーブルは専用スキーマ `winnie` に自動作成されます
   （ASSIE AI HUB の `bridge` / `assie_ai` テーブルとは混ざりません）
 - 置き場所：Render 無料Webサービス
-  - 15分ほどアクセスがないと眠り、次に開くとき復帰に約1分かかります
   - データは Neon 側に残るので、眠っても消えません
   - アイコン画像もデータベースに保存します（Renderのディスクは揮発性のため）
 
@@ -39,7 +39,7 @@
 
 ```bash
 npm install
-npm test   # pg-mem（Postgres互換のメモリ内DB）で63項目を検証
+npm test   # pg-mem（Postgres互換のメモリ内DB）で144項目を検証
 DATABASE_URL=postgresql://... ADMIN_PASSWORD=... npm start
 ```
 

@@ -43,7 +43,7 @@ async function main() {
   check('healthz 200', r.status === 200 && r.json.ok === true);
   check('X-Content-Type-Options', r.headers.get('x-content-type-options') === 'nosniff');
   check('X-Frame-Options DENY', r.headers.get('x-frame-options') === 'DENY');
-  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=(self)') && (r.headers.get('permissions-policy') || '').includes('microphone=()'));
+  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=(self)') && (r.headers.get('permissions-policy') || '').includes('microphone=(self)'));
   check('CSP あり', (r.headers.get('content-security-policy') || '').includes("default-src 'self'"));
   r = await call(null, 'GET', '/');
   check('トップページ 200', r.status === 200 && r.text.includes('Winnie.'));
@@ -253,6 +253,292 @@ async function main() {
     lastStatus = rr.status;
   }
   check('1分10件まで許可・11件目は429', okCount === 10 && lastStatus === 429, `ok=${okCount} last=${lastStatus}`);
+
+  console.log('[エラー補正・不具合検証]');
+  const P = { deviceId: 'device-pppp-0010', token: null };
+  const Q = { deviceId: 'device-qqqq-0011', token: null };
+  const R = { deviceId: 'device-rrrr-0012', token: null };
+  for (const c of [P, Q, R]) await call(c, 'POST', '/api/profile', {});
+  // 部外者は他人のルームの投稿を通報できない
+  r = await call(P, 'POST', '/api/rinrin/create', {});
+  const pRoom = r.json.roomId, pCode = r.json.code;
+  await call(Q, 'POST', '/api/rinrin/join', { code: pCode });
+  r = await call(P, 'POST', '/api/messages', { type: 'room', id: String(pRoom), body: '部屋の中だけの話' });
+  const pMsg = r.json.id;
+  r = await call(R, 'POST', '/api/report', { messageId: pMsg });
+  check('部外者は他人のルームの投稿を通報できない403', r.status === 403);
+  r = await call(Q, 'GET', `/api/messages?type=room&id=${pRoom}`);
+  check('部外者の通報で投稿が消えていない', r.json.messages.some((m) => m.id === pMsg));
+  // りんりん退出で席が空く
+  r = await call(Q, 'POST', '/api/rinrin/leave', { roomId: pRoom });
+  check('りんりんルームから出られる', r.status === 200);
+  r = await call(Q, 'GET', `/api/messages?type=room&id=${pRoom}`);
+  check('出た後は読めない403', r.status === 403);
+  r = await call(R, 'POST', '/api/rinrin/join', { code: pCode });
+  check('退出で空いた席に別の人が入れる', r.status === 200);
+  r = await call(P, 'POST', '/api/rinrin/leave', { roomId: pRoom });
+  check('作った方は退出ではなく閉じる案内400', r.status === 400);
+  // コード総当たり制限
+  const S = { deviceId: 'device-ssss-0013', token: null };
+  await call(S, 'POST', '/api/profile', {});
+  let joinLast = 0;
+  for (let i = 0; i < 11; i++) joinLast = (await call(S, 'POST', '/api/rinrin/join', { code: 'ZZZZZZZZ' })).status;
+  check('りんりん入室の試行は1分10回まで・11回目は429', joinLast === 429, `last=${joinLast}`);
+  const T = { deviceId: 'device-tttt-0014', token: null };
+  await call(T, 'POST', '/api/profile', {});
+  let gJoinLast = 0;
+  for (let i = 0; i < 11; i++) gJoinLast = (await call(T, 'POST', '/api/groups/join', { code: 'ZZZZZZZZ' })).status;
+  check('グループ入室の試行は1分10回まで・11回目は429', gJoinLast === 429, `last=${gJoinLast}`);
+  // グループ退出
+  r = await call(P, 'POST', '/api/groups/create', { name: '退出テスト' });
+  const pGid = r.json.groupId, pGCode = r.json.code;
+  await call(Q, 'POST', '/api/groups/join', { code: pGCode });
+  r = await call(Q, 'POST', '/api/groups/leave', { groupId: pGid });
+  check('グループから出られる', r.status === 200);
+  r = await call(Q, 'GET', `/api/messages?type=group&id=${pGid}`);
+  check('グループを出た後は読めない403', r.status === 403);
+  // 最新500件が見える（501件目以降が隠れない）
+  const pPub = (await call(P, 'GET', '/api/qr/mine')).json.publicId;
+  for (let i = 1; i <= 505; i++) {
+    await pool.query(
+      `INSERT INTO winnie.messages (channel_type, channel_id, sender, sender_public, sender_label, body, created_at)
+       VALUES ('thread',$1,$2,$3,'検証',$4,$5)`,
+      [String(tid), P.deviceId, pPub, '検証' + i, Date.now() + i]);
+  }
+  r = await call(Q, 'GET', `/api/messages?type=thread&id=${tid}`);
+  check('500件を超えても最新の投稿が見える',
+    r.json.messages.length === 500 && r.json.messages[r.json.messages.length - 1].body === '検証505');
+  // 掲示板の返信数に非表示・削除済みを含めない
+  r = await call(A, 'POST', '/api/board/threads', { category: '質問', title: '返信数テスト' });
+  const tid2 = r.json.threadId;
+  r = await call(B, 'POST', '/api/messages', { type: 'thread', id: String(tid2), body: '消える返信' });
+  await call(B, 'POST', '/api/messages/delete', { messageId: r.json.id });
+  r = await call(A, 'GET', '/api/board/threads');
+  check('返信数に削除済みを含めない', r.json.threads.find((t) => t.id === tid2).replyCount === 0);
+  // QR生成はWinnie.のコードだけ
+  const evilQr = await fetch(base + '/api/qr.svg?data=' + encodeURIComponent('https://example.com/'));
+  check('知らないURLのQRは作らない400', evilQr.status === 400);
+  // 壊れたJSON・知らないAPI
+  const badJson = await fetch(base + '/api/profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-device-id': P.deviceId, 'x-device-token': P.token },
+    body: '{bad',
+  });
+  check('壊れた内容は400で案内', badJson.status === 400);
+  r = await call(P, 'GET', '/api/nonexistent');
+  check('知らないAPIはJSONの404', r.status === 404 && !!r.json.error);
+  // アイコンの中身検証・名前の制御文字
+  r = await call(P, 'POST', '/api/profile/icon', {
+    dataUrl: 'data:image/png;base64,' + Buffer.from('<html>not image</html>').toString('base64'),
+  });
+  check('画像でないアイコンは400', r.status === 400);
+  r = await call(P, 'POST', '/api/profile/name', { name: 'あ\nいう' });
+  check('名前の制御文字は取り除かれる', r.status === 200 && !/[\n]/.test(r.json.displayName));
+  // お知らせが20件を超えても続きを取れる
+  const U = { deviceId: 'device-uuuu-0015', token: null };
+  await call(U, 'POST', '/api/profile', {});
+  for (let i = 0; i < 25; i++) {
+    await pool.query(
+      `INSERT INTO winnie.events (recipient, type, actor_device, actor_public, created_at) VALUES ($1,'exchange',$2,$3,$4)`,
+      [U.deviceId, P.deviceId, pPub, Date.now()]);
+  }
+  r = await call(U, 'GET', '/api/events?since=0');
+  const firstLatest = r.json.latestEventId;
+  check('お知らせ20件で切れても続きの位置が進みすぎない',
+    r.json.events.length === 20 && firstLatest === Math.max(...r.json.events.map((e) => e.id)));
+  r = await call(U, 'GET', `/api/events?since=${firstLatest}`);
+  check('お知らせの続きが取れる', r.json.events.length === 5);
+  // 待ち行列の幽霊とつながらない
+  const V = { deviceId: 'device-vvvv-0016', token: null };
+  const W = { deviceId: 'device-wwww-0017', token: null };
+  await call(V, 'POST', '/api/profile', {});
+  await call(W, 'POST', '/api/profile', {});
+  r = await call(V, 'POST', '/api/runrun/start', {});
+  check('るんるん待機（幽霊検証）', r.json.status === 'waiting');
+  await pool.query(`UPDATE winnie.match_queue SET created_at = $1 WHERE device_id = $2`,
+    [Date.now() - 3600000, V.deviceId]);
+  r = await call(W, 'POST', '/api/runrun/start', {});
+  check('1時間前の待ち行列とはつながらない', r.json.status === 'waiting');
+  r = await call(V, 'POST', '/api/runrun/start', {});
+  check('戻ってきたら今待っている人とつながる', r.json.status === 'matched');
+  await call(V, 'POST', '/api/runrun/end', {});
+
+  console.log('[受け取り側の自動切替：ろんろん／れんれん]');
+  const I = { deviceId: 'device-iiii-0010', token: null };
+  const J = { deviceId: 'device-jjjj-0011', token: null };
+  const K = { deviceId: 'device-kkkk-0012', token: null };
+  await call(I, 'POST', '/api/profile', {});
+  await call(J, 'POST', '/api/profile', {});
+  await call(K, 'POST', '/api/profile', {});
+  const iPub = (await call(I, 'GET', '/api/qr/mine')).json.publicId;
+  const jPub = (await call(J, 'GET', '/api/qr/mine')).json.publicId;
+  const kPub = (await call(K, 'GET', '/api/qr/mine')).json.publicId;
+  r = await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${jPub}`, choice: 'ronron' });
+  check('ろんろん選択で成立', r.status === 200 && r.json.established === true);
+  r = await call(J, 'GET', '/api/events?since=0');
+  check('受け取り側へ「ろんろん」と分かるお知らせ（自動切替用）',
+    r.json.events.some((e) => e.type === 'exchange' && e.refName === 'ronron' && e.actorPublic === iPub));
+  const ronronCount = r.json.events.filter((e) => e.type === 'exchange' && e.refName === 'ronron').length;
+  await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${jPub}`, choice: 'ronron' });
+  r = await call(J, 'GET', '/api/events?since=0');
+  check('成立済みでもろんろん選択のたび知らせる（すぐ開ける）',
+    r.json.events.filter((e) => e.type === 'exchange' && e.refName === 'ronron').length === ronronCount + 1);
+  r = await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${kPub}`, choice: 'renren' });
+  check('れんれん選択でも成立', r.status === 200 && r.json.established === true);
+  r = await call(K, 'GET', '/api/events?since=0');
+  check('れんれん選択ではろんろん用のお知らせを出さない',
+    !r.json.events.some((e) => e.type === 'exchange'));
+  r = await call(I, 'POST', '/api/groups/create', { name: '自動切替グループ' });
+  const gid2 = r.json.groupId;
+  r = await call(I, 'POST', '/api/groups/invite', { groupId: gid2, publicId: kPub });
+  check('れんれんへ招待OK', r.status === 200);
+  r = await call(K, 'GET', '/api/events?since=0');
+  check('招待された側へグループのお知らせ（自動切替用）',
+    r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)));
+  const inviteCount = r.json.events.filter((e) => e.type === 'group_invite').length;
+  await call(I, 'POST', '/api/groups/invite', { groupId: gid2, publicId: kPub });
+  r = await call(K, 'GET', '/api/events?since=0');
+  check('既にメンバーでも招待のたび知らせる（すぐ開ける）',
+    r.json.events.filter((e) => e.type === 'group_invite').length === inviteCount + 1);
+
+  /* 起動直後でも直前の出来事を取りこぼさない（recent） */
+  r = await call(K, 'GET', '/api/events?recent=1');
+  check('recentで直前の招待が取れる（起動直後の取りこぼし防止）',
+    r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
+    typeof r.json.latestEventId === 'number');
+  r = await call(null, 'GET', '/healthz');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab50');
+
+  /* 画面側ロジック（app.jsから関数を取り出して実行） */
+  const fs = require('fs');
+  const appSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  function extractFn(name) {
+    const i = appSrc.indexOf('function ' + name + '(');
+    if (i < 0) return null;
+    let depth = 0;
+    for (let j = appSrc.indexOf('{', i); j < appSrc.length; j++) {
+      if (appSrc[j] === '{') depth++;
+      else if (appSrc[j] === '}' && --depth === 0) return appSrc.slice(i, j + 1);
+    }
+    return null;
+  }
+  const autoOpenTarget = eval('(' + extractFn('autoOpenTarget').replace('function autoOpenTarget', 'function') + ')');
+  const isFreshAutoOpen = eval('(' + extractFn('isFreshAutoOpen').replace('function isFreshAutoOpen', 'function') + ')');
+  check('画面: ろんろん選択は1対1チャットが対象',
+    autoOpenTarget({ type: 'exchange', refName: 'ronron', actorPublic: 'p1' }) === 'pair:p1');
+  check('画面: 旧画面からの読み取り（選択なし）でも1対1チャットが対象',
+    autoOpenTarget({ type: 'exchange', refName: null, actorPublic: 'p1' }) === 'pair:p1');
+  check('画面: れんれん招待はグループチャットが対象',
+    autoOpenTarget({ type: 'group_invite', refId: 7 }) === 'group:7');
+  check('画面: グループ入室もグループチャットが対象',
+    autoOpenTarget({ type: 'group_join', refId: 7 }) === 'group:7');
+  check('画面: 新着メッセージは自動切替の対象外',
+    autoOpenTarget({ type: 'message', refId: 'pair:p1' }) === null);
+  const nowMs = Date.now();
+  check('画面: 10分以内の出来事は自動切替する',
+    isFreshAutoOpen({ createdAt: nowMs - 60 * 1000 }, nowMs) === true);
+  check('画面: 古い出来事は自動切替しない（バーで知らせる）',
+    isFreshAutoOpen({ createdAt: nowMs - 60 * 60 * 1000 }, nowMs) === false);
+  check('画面: 入力途中・別チャット中でも止める条件が無い',
+    !appSrc.includes('autoOpenBusy'));
+  check('画面: 失敗したら次の確認で開き直す（pending再試行）',
+    appSrc.includes('retryPendingAutoOpen'));
+  check('画面: 新しい版を検知して自動で読み直す',
+    appSrc.includes('checkAppVersion') && appSrc.includes('reloadForNewVersion'));
+  check('画面: Service WorkerのURLに版が付く',
+    appSrc.includes("'sw.js?v=' + APP_TAB"));
+
+
+  console.log('[音声チャット：掲示板以外すべて]');
+  const webmBytes = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(200, 7)]);
+  const webmUrl = 'data:audio/webm;codecs=opus;base64,' + webmBytes.toString('base64');
+  const V1 = { deviceId: 'device-voice-01', token: null };
+  const V2 = { deviceId: 'device-voice-02', token: null };
+  await call(V1, 'POST', '/api/profile', {});
+  await call(V2, 'POST', '/api/profile', {});
+  r = await call(V1, 'POST', '/api/rinrin/create', {});
+  const vRoom = r.json.roomId, vCode = r.json.code;
+  await call(V2, 'POST', '/api/rinrin/join', { code: vCode });
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom), audioDataUrl: webmUrl, audioSeconds: 5 });
+  check('りんりん: 音声を送れる', r.status === 200 && !!r.json.id);
+  const voiceId = r.json.id;
+  r = await call(V2, 'GET', `/api/messages?type=room&id=${vRoom}`);
+  check('りんりん: 相手に音声（5秒）が届く',
+    r.status === 200 && r.json.messages.some((m) => m.id === voiceId && m.audioSeconds === 5 && !m.mine));
+  r = await call(V2, 'GET', `/api/messages/${voiceId}/audio`);
+  check('りんりん: 相手が音声を再生できる（形式・中身）',
+    r.status === 200 && (r.headers.get('content-type') || '').includes('audio/webm') && r.text.length > 100);
+  r = await call(C, 'GET', `/api/messages/${voiceId}/audio`);
+  check('部外者は音声を聞けない403', r.status === 403);
+  r = await call(V1, 'POST', '/api/messages', {
+    type: 'room', id: String(vRoom),
+    audioDataUrl: 'data:audio/webm;base64,' + Buffer.from('not-audio-data').toString('base64'), audioSeconds: 3 });
+  check('音声でないものは400', r.status === 400);
+  r = await call(V1, 'POST', '/api/ranran/login', { provider: 'Google', externalId: 'voice-ext' });
+  r = await call(V1, 'POST', '/api/messages', { type: 'ranran', id: 'main', audioDataUrl: webmUrl, audioSeconds: 60 });
+  check('らんらん: 音声を送れる（掲示板以外すべて）', r.status === 200 && !!r.json.id);
+  r = await call(A, 'POST', '/api/board/threads', { category: '雑談', title: '音声テスト掲示板' });
+  const vThread = r.json.threadId || r.json.id;
+  r = await call(A, 'POST', '/api/messages', { type: 'thread', id: String(vThread), audioDataUrl: webmUrl, audioSeconds: 3 });
+  check('名無しさん掲示板: 音声は送れない400', r.status === 400);
+  r = await call(V1, 'POST', '/api/messages/delete', { messageId: voiceId });
+  check('自分の音声を消せる', r.status === 200);
+  r = await call(V2, 'GET', `/api/messages/${voiceId}/audio`);
+  check('消した音声は聞けない404', r.status === 404);
+  check('画面: 音声パネルは掲示板以外すべて（らんらん含む）',
+    appSrc.includes("'room', 'group', 'match', 'pair', 'ranran'"));
+  check('画面: 別画面なし・入力欄まわりに小さな波形と状態表示',
+    !appSrc.includes('voice-orb') && !appSrc.includes('voice-panel')
+    && appSrc.includes('voice-inline') && appSrc.includes('voice-wave')
+    && appSrc.includes('聞いています…'));
+  check('画面: マイク許可なしの平易な案内',
+    appSrc.includes('マイクが使えません') && appSrc.includes('文字でも送れます'));
+
+  console.log('[音声：iPhone録音の受け付け＋通話っぽく]');
+  const mp4Bytes = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypM4A '), Buffer.alloc(300, 3)]);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioDataUrl: 'data:application/octet-stream;base64,' + mp4Bytes.toString('base64'), audioSeconds: 4 });
+  check('iPhone想定: 申告形式がoctet-streamでも中身で受け付ける', r.status === 200 && !!r.json.id, JSON.stringify(r.json));
+  const mp4Id = r.json.id;
+  r = await call(V2, 'GET', `/api/messages/${mp4Id}/audio`);
+  check('iPhone想定: mp4として再生できる', r.status === 200 && (r.headers.get('content-type') || '').includes('audio/mp4'));
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioDataUrl: 'data:;base64,' + mp4Bytes.toString('base64'), audioSeconds: 4 });
+  check('iPhone想定: 形式が空のdata URLでも送れる', r.status === 200 && !!r.json.id);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioBase64: webmBytes.toString('base64'), audioMime: '', audioSeconds: 3, voiceCall: true });
+  check('通話区切り: base64＋形式なしでも送れる', r.status === 200 && !!r.json.id);
+  const aacBytes = Buffer.concat([Buffer.from([0xff, 0xf1, 0x50, 0x80]), Buffer.alloc(300, 5)]);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioBase64: aacBytes.toString('base64'), audioMime: 'audio/aac', audioSeconds: 3 });
+  check('AAC形式も受け付ける', r.status === 200 && !!r.json.id);
+  r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+    audioBase64: Buffer.from('not-audio').toString('base64'), audioSeconds: 3 });
+  check('音声でないものは理由つき400', r.status === 400 && /形式/.test(r.json.error || ''));
+  let segOk = 0;
+  for (let i = 0; i < 12; i++) {
+    r = await call(V1, 'POST', '/api/messages', { type: 'room', id: String(vRoom),
+      audioBase64: webmBytes.toString('base64'), audioSeconds: 2, voiceCall: true });
+    if (r.status === 200) segOk++;
+  }
+  check('通話区切り: 1分に10区切りを超えても送れる', segOk === 12, 'ok=' + segOk);
+  check('画面: 通話っぽく自動送信・自動再生・音声ボタン再押しで終了・ミュート/終了ボタンなし',
+    appSrc.includes('聞いています…（音声ボタンで終わります）')
+    && appSrc.includes('相手の声が流れています')
+    && appSrc.includes("callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); })")
+    && !appSrc.includes('voice-mute') && !appSrc.includes('voice-end')
+    && appSrc.includes('audioBase64'));
+  check('画面: 送信後は吹き出しへ自動スクロール＋自動再生は初回以外',
+    appSrc.includes('forceScroll = true') && appSrc.includes('const firstLoad = !hasLoaded'));
+  check('画面: iPhoneで再生できるmp4を優先録音',
+    appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
+  check('画面: 音声ボタンは送るボタンの左・説明は短くチャット外・別画面なし',
+    appSrc.indexOf('voice-call-btn') > 0
+    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送る')
+    && appSrc.includes('音声ボタンで通話っぽく話せます')
+    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送る'));
+  check('画面: 送れなかった理由と再送ボタン',
+    appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {

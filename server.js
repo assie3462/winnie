@@ -115,6 +115,9 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.messages (
   hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_msg_channel ON ${SCHEMA}.messages(channel_type, channel_id, id);
+ALTER TABLE ${SCHEMA}.messages ADD COLUMN IF NOT EXISTS audio_data BYTEA;
+ALTER TABLE ${SCHEMA}.messages ADD COLUMN IF NOT EXISTS audio_mime TEXT;
+ALTER TABLE ${SCHEMA}.messages ADD COLUMN IF NOT EXISTS audio_seconds INTEGER;
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.reports (
   message_id INTEGER NOT NULL,
   reporter TEXT NOT NULL,
@@ -137,6 +140,11 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.scan_log (
   device_id TEXT NOT NULL,
   sent_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.voice_log (
+  device_id TEXT NOT NULL,
+  sent_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_voice_log ON ${SCHEMA}.voice_log(device_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_scan_log ON ${SCHEMA}.scan_log(device_id, sent_at);
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.events (
   id SERIAL PRIMARY KEY,
@@ -157,6 +165,12 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.admin_login_fails (
 `;
 
 function sha256(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
+/* 表示名・タイトル等から制御文字を取り除く（改行で表示が崩れる・見えない文字の悪用防止） */
+function cleanText(s, keepNewline) {
+  const t = String(s == null ? '' : s);
+  return (keepNewline ? t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    : t.replace(/[\u0000-\u001F\u007F]/g, ' ')).trim();
+}
 function randomPublicId() { return crypto.randomBytes(9).toString('base64url'); }
 function randomCode() { return crypto.randomBytes(4).toString('hex').toUpperCase(); }
 
@@ -304,7 +318,11 @@ function createApp(pool) {
     const t = now();
     await q(`DELETE FROM ${T('send_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('scan_log')} WHERE sent_at < $1`, [t - 60000]);
+    await q(`DELETE FROM ${T('voice_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('events')} WHERE created_at < $1`, [t - 30 * DAY]);
+    /* 探すのをやめた人の待ち行列は消す（閉じた画面の相手とつながってしまう防止） */
+    await q(`DELETE FROM ${T('match_queue')} WHERE created_at < $1`, [t - 90000]);
+    await q(`DELETE FROM ${T('matches')} WHERE active = 0 AND created_at < $1`, [t - 30 * DAY]);
     const deadRooms = await q(`SELECT id FROM ${T('rooms')} WHERE expires_at < $1 OR closed = 1`, [t]);
     for (const r of deadRooms) {
       await q(`DELETE FROM ${T('messages')} WHERE channel_type='room' AND channel_id=$1`, [String(r.id)]);
@@ -331,7 +349,7 @@ function createApp(pool) {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',
-      'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+      'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
       'Content-Security-Policy': isAdmin
         ? "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         : "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
@@ -345,7 +363,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab50' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -428,6 +446,27 @@ function createApp(pool) {
   /* お知らせ取得：since より新しい出来事だけ返す。since=-1 は基準位置の確認だけ。 */
   app.get('/api/events', h(async (req, res) => {
     const since = Number(req.query.since);
+    if (req.query.recent === '1') {
+      /* 起動直後用：最近の出来事20件（古い順）。直前に届いた分を取りこぼさないため */
+      const [latest, rowsDesc] = await Promise.all([
+        latestEventId(req.deviceId),
+        q(`SELECT e.*, p.display_name, p.anon_id FROM ${T('events')} e
+             LEFT JOIN ${T('profiles')} p ON p.device_id = e.actor_device
+             LEFT JOIN ${T('blocks')} b ON b.device_id = $1 AND b.blocked_public = e.actor_public
+            WHERE e.recipient = $1 AND b.device_id IS NULL
+            ORDER BY e.id DESC LIMIT 20`, [req.deviceId]),
+      ]);
+      const rows = rowsDesc.reverse();
+      return res.json({
+        latestEventId: latest,
+        events: rows.map((e) => ({
+          id: e.id, type: e.type,
+          actorPublic: e.actor_public,
+          actorLabel: e.anon_id ? (e.display_name || e.anon_id) : '名無しさん',
+          refId: e.ref_id, refName: e.ref_name, createdAt: Number(e.created_at),
+        })),
+      });
+    }
     if (!Number.isFinite(since) || since < 0) {
       return res.json({ events: [], latestEventId: await latestEventId(req.deviceId) });
     }
@@ -439,8 +478,10 @@ function createApp(pool) {
           WHERE e.recipient = $1 AND e.id > $2 AND b.device_id IS NULL
           ORDER BY e.id ASC LIMIT 20`, [req.deviceId, Math.floor(since)]),
     ]);
+    /* 20件で切れた時は、続きを次回取れるよう最新位置を最後に返した分までにする */
+    const truncated = rows.length >= 20;
     res.json({
-      latestEventId: latest,
+      latestEventId: truncated ? rows[rows.length - 1].id : latest,
       events: rows.map((e) => ({
         id: e.id, type: e.type,
         actorPublic: e.actor_public,
@@ -453,7 +494,7 @@ function createApp(pool) {
     res.json({ ok: true, deviceToken: await issueToken(req.deviceId) });
   }));
   app.post('/api/profile/name', h(async (req, res) => {
-    const name = (req.body && req.body.name != null) ? String(req.body.name).trim() : null;
+    const name = (req.body && req.body.name != null) ? cleanText(req.body.name) : null;
     if (name && name.length > 24) return res.status(400).json({ error: '名前は24文字まででお願いします。' });
     await q(`UPDATE ${T('profiles')} SET display_name = $1 WHERE device_id = $2`, [name || null, req.deviceId]);
     forgetProfile(req.deviceId);
@@ -466,7 +507,14 @@ function createApp(pool) {
     if (!m) return res.status(400).json({ error: '画像の形式がちがいます。' });
     const buf = Buffer.from(m[2], 'base64');
     if (buf.length > 4 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎます。' });
-    const mime = 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]);
+    /* 申告された形式と中身が合っているか確認する（画像でないものの保存防止） */
+    const kind = m[1] === 'jpg' ? 'jpeg' : m[1];
+    const magicOk =
+      (kind === 'png' && buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) ||
+      (kind === 'jpeg' && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ||
+      (kind === 'webp' && buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP');
+    if (!magicOk) return res.status(400).json({ error: '画像の形式がちがいます。別の画像でお試しください。' });
+    const mime = 'image/' + kind;
     await q(`UPDATE ${T('profiles')} SET icon_data = $1, icon_mime = $2 WHERE device_id = $3`, [buf, mime, req.deviceId]);
     forgetProfile(req.deviceId);
     res.json(publicProfile(await getProfile(req.deviceId)));
@@ -487,7 +535,8 @@ function createApp(pool) {
 
   app.get('/api/qr.svg', h(async (req, res) => {
     const data = String(req.query.data || '');
-    if (!data || data.length > 300) return res.status(400).end();
+    /* Winnie. のコード用だけに限る（知らないサイトのQR生成に使われないように） */
+    if (!/^WINNIE(-ROOM)?:[A-Za-z0-9_-]{1,64}$/.test(data)) return res.status(400).end();
     try {
       res.set('Cache-Control', 'public, max-age=604800, immutable');
       res.type('image/svg+xml').send(await QRCode.toString(data, { type: 'svg', margin: 2, width: 480 }));
@@ -542,9 +591,12 @@ function createApp(pool) {
     const type = String(req.query.type || ''), id = String(req.query.id || '');
     const acc = await channelAccess(req.deviceId, type, id);
     if (!acc.ok) return res.status(403).json({ error: acc.error });
-    const rows = await q(
-      `SELECT * FROM ${T('messages')} WHERE channel_type = $1 AND channel_id = $2 AND deleted = 0 AND hidden = 0 ORDER BY id ASC LIMIT 500`,
-      [type, acc.channelId || id]);
+    /* 最新の500件を古い順で返す（古い順に500件だけだと、501件目以降が見えなくなる） */
+    const rows = (await q(
+      `SELECT * FROM (SELECT * FROM ${T('messages')}
+        WHERE channel_type = $1 AND channel_id = $2 AND deleted = 0 AND hidden = 0
+        ORDER BY id DESC LIMIT 500) latest ORDER BY id ASC`,
+      [type, acc.channelId || id]));
     const blockedDevices = new Set((await q(
       `SELECT blocked_device FROM ${T('blocks')} WHERE device_id = $1`, [req.deviceId]))
       .map((b) => b.blocked_device));
@@ -555,47 +607,110 @@ function createApp(pool) {
         id: r.id, mine: r.sender === req.deviceId, label: r.sender_label,
         senderPublic: r.sender_public,
         body: r.deleted ? null : (r.hidden ? null : r.body),
+        audioSeconds: (!r.deleted && !r.hidden && r.audio_data) ? (Number(r.audio_seconds) || null) : null,
         deleted: !!r.deleted, hidden: !!r.hidden, createdAt: Number(r.created_at),
       });
     }
     res.json({ messages: out });
   }));
-  app.post('/api/messages', h(async (req, res) => {
-    const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
-    const body = String((req.body || {}).body || '').trim();
-    if (!body || body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
-    const acc = await channelAccess(req.deviceId, type, id);
-    if (!acc.ok) return res.status(403).json({ error: acc.error });
-    if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
-    const row = await one(
-      `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [type, acc.channelId || id, req.deviceId, req.profile.public_id, acc.label, body, now()]);
-    /* 開いていない場所への新着を、相手側へお知らせする（らんらん・掲示板は対象外） */
+  /* 音声の形式確認（最大60秒・1.5MBまで）。
+     iPhone Safariは録音の申告形式が空や application/octet-stream になることがあり、
+     以前はそれで「送れなかった」になっていました。申告ではなく中身（先頭の印）で判定します。 */
+  function parseAudio(input) {
+    if (!input || typeof input !== 'string') return null;
+    let b64 = input.trim();
+    const dm = b64.match(/^data:[^,]*;base64,(.*)$/s) || b64.match(/^data:,(.*)$/s);
+    if (dm) b64 = dm[1];
+    b64 = b64.replace(/\s+/g, '');
+    if (!b64) return { error: '音声が空でした。もう一度話してみてください。' };
+    if (b64.length > 2200000) return { error: '音声が大きすぎます。短く区切って話してください。' };
+    let buf;
+    try { buf = Buffer.from(b64, 'base64'); } catch { buf = Buffer.alloc(0); }
+    if (!buf.length) return { error: '音声が空でした。もう一度話してみてください。' };
+    if (buf.length > 1536 * 1024) return { error: '音声が大きすぎます。短く区切って話してください。' };
+    const head = (n) => buf.toString('ascii', 0, n);
+    let mime = null;
+    if (buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) mime = 'audio/webm';
+    else if (buf.length > 4 && head(4) === 'OggS') mime = 'audio/ogg';
+    else if (buf.length > 8 && buf.toString('ascii', 4, 8) === 'ftyp') mime = 'audio/mp4';
+    else if (buf.length > 12 && head(4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE') mime = 'audio/wav';
+    else if (buf.length > 3 && head(3) === 'ID3') mime = 'audio/mpeg';
+    else if (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) mime = 'audio/aac';
+    else if (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) mime = 'audio/mpeg';
+    if (!mime) return { error: 'この音声の形式は送れませんでした。もう一度話してみてください。' };
+    return { buf, mime };
+  }
+  async function notifyNewMessage(type, id, profile) {
     try {
       if (type === 'room') {
         const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [Number(id) || 0]);
         const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [Number(id) || 0]);
-        for (const m of mems) await notifyMessage(m.device_id, req.profile, `room:${id}`, room ? room.code : null);
+        for (const m of mems) await notifyMessage(m.device_id, profile, `room:${id}`, room ? room.code : null);
       } else if (type === 'group') {
         const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [Number(id) || 0]);
         const mems = await q(`SELECT device_id FROM ${T('group_members')} WHERE group_id = $1`, [Number(id) || 0]);
-        for (const m of mems) await notifyMessage(m.device_id, req.profile, `group:${id}`, g ? g.name : null);
+        for (const m of mems) await notifyMessage(m.device_id, profile, `group:${id}`, g ? g.name : null);
       } else if (type === 'pair') {
         const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
-        if (other) await notifyMessage(other.device_id, req.profile, `pair:${req.profile.public_id}`, null);
+        if (other) await notifyMessage(other.device_id, profile, `pair:${profile.public_id}`, null);
       } else if (type === 'match') {
         const m = await one(`SELECT * FROM ${T('matches')} WHERE id = $1`, [Number(id) || 0]);
-        if (m) await notifyMessage(m.device_a === req.deviceId ? m.device_b : m.device_a, req.profile, `match:${id}`, null);
+        if (m) await notifyMessage(m.device_a === profile.device_id ? m.device_b : m.device_a, profile, `match:${id}`, null);
       }
     } catch {}
+  }
+  app.post('/api/messages', h(async (req, res) => {
+    const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
+    const body = cleanText((req.body || {}).body, true);
+    const audioRaw = (req.body || {}).audioDataUrl || (req.body || {}).audioBase64;
+    let audio = null, audioSeconds = null;
+    if (audioRaw) {
+      /* 音声は掲示板以外の全部のルーム（名無しさん掲示板だけ文字のみ） */
+      if (!['room', 'group', 'match', 'pair', 'ranran'].includes(type)) {
+        return res.status(400).json({ error: '掲示板では音声は送れません。' });
+      }
+      audio = parseAudio(audioRaw);
+      if (audio.error) return res.status(400).json({ error: audio.error });
+      audioSeconds = Math.min(60, Math.max(1, Math.round(Number((req.body || {}).audioSeconds) || 1)));
+    }
+    if (!audio && (!body || body.length > 1000)) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
+    if (body && body.length > 1000) return res.status(400).json({ error: '文章は1文字から1000文字まででお願いします。' });
+    const acc = await channelAccess(req.deviceId, type, id);
+    if (!acc.ok) return res.status(403).json({ error: acc.error });
+    /* 通話っぽい音声は短い区切りで何度も届くので、文字とは別に数えます（1分90区切りまで） */
+    const rate = audio ? await rateOk(req.deviceId, 'voice_log', 90) : await rateOk(req.deviceId);
+    if (!rate) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
+    const row = await one(
+      `INSERT INTO ${T('messages')} (channel_type, channel_id, sender, sender_public, sender_label, body, audio_data, audio_mime, audio_seconds, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [type, acc.channelId || id, req.deviceId, req.profile.public_id, acc.label,
+       body || null, audio ? audio.buf : null, audio ? audio.mime : null, audioSeconds, now()]);
+    /* 開いていない場所への新着を、相手側へお知らせする（らんらん・掲示板は対象外） */
+    await notifyNewMessage(type, id, req.profile);
     res.json({ id: row.id });
+  }));
+  /* 音声の再生用：入れる場所の人だけ、消えていない・隠れていない音声だけ聞けます */
+  app.get('/api/messages/:id/audio', h(async (req, res) => {
+    const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [Number(req.params.id) || 0]);
+    if (!row || !row.audio_data || row.deleted || row.hidden) return res.status(404).json({ error: '音声が見つかりません。' });
+    let canSee = row.sender === req.deviceId;
+    if (!canSee && row.channel_type === 'pair') {
+      canSee = String(row.channel_id).split(':').includes(req.profile.public_id);
+    } else if (!canSee) {
+      canSee = (await channelAccess(req.deviceId, row.channel_type, row.channel_id)).ok;
+    }
+    if (!canSee) return res.status(403).json({ error: 'この音声は聞けません。' });
+    if (row.sender !== req.deviceId && await isBlockedBy(req.deviceId, row.sender)) {
+      return res.status(403).json({ error: 'この音声は聞けません。' });
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.type(row.audio_mime || 'audio/webm').send(Buffer.from(row.audio_data));
   }));
   app.post('/api/messages/delete', h(async (req, res) => {
     const id = Number((req.body || {}).messageId);
     const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]);
     if (!row || row.sender !== req.deviceId) return res.status(403).json({ error: '自分の投稿だけ消せます。' });
-    await q(`UPDATE ${T('messages')} SET deleted = 1, body = NULL WHERE id = $1`, [id]);
+    await q(`UPDATE ${T('messages')} SET deleted = 1, body = NULL, audio_data = NULL WHERE id = $1`, [id]);
     res.json({ ok: true });
   }));
 
@@ -604,6 +719,14 @@ function createApp(pool) {
     const row = await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]);
     if (!row) return res.status(404).json({ error: '投稿が見つかりません。' });
     if (row.sender === req.deviceId) return res.status(400).json({ error: '自分の投稿は通報できません。' });
+    /* 入れない場所の投稿は通報できない（部外者が番号を当てて消してしまう防止） */
+    let canSee = false;
+    if (row.channel_type === 'pair') {
+      canSee = String(row.channel_id).split(':').includes(req.profile.public_id);
+    } else {
+      canSee = (await channelAccess(req.deviceId, row.channel_type, row.channel_id)).ok;
+    }
+    if (!canSee) return res.status(403).json({ error: 'この投稿は通報できません。' });
     await q(`INSERT INTO ${T('reports')} (message_id, reporter, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (message_id, reporter) DO NOTHING`, [id, req.deviceId, now()]);
     const cnt = (await one(`SELECT COUNT(*)::int AS c FROM ${T('reports')} WHERE message_id = $1`, [id])).c;
@@ -630,6 +753,9 @@ function createApp(pool) {
 
   /* ---------- りんりんルーム ---------- */
   app.post('/api/rinrin/create', h(async (req, res) => {
+    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+      return res.status(429).json({ error: '作りすぎです。少し待ってからもう一度お試しください。' });
+    }
     const code = randomCode(), t = now();
     const row = await one(`INSERT INTO ${T('rooms')} (code, creator, created_at, expires_at) VALUES ($1,$2,$3,$4) RETURNING id`,
       [code, req.deviceId, t, t + DAY]);
@@ -637,18 +763,53 @@ function createApp(pool) {
     res.json({ roomId: row.id, code });
   }));
   app.post('/api/rinrin/join', h(async (req, res) => {
-    const code = String((req.body || {}).code || '').trim().toUpperCase();
-    const room = await one(`SELECT * FROM ${T('rooms')} WHERE code = $1`, [code]);
+    /* コードの総当たり対策：入室の試行は1分間に10回まで */
+    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+    }
+    const code = String((req.body || {}).code || '').trim().toUpperCase().slice(0, 64);
+    /* 同時に2人が入って3人部屋にならないよう、ルーム行を固定してから数える */
+    const client = await pool.connect();
+    let room = null, joined = false, full = false;
+    try {
+      await client.query('BEGIN');
+      const found = await client.query(`SELECT * FROM ${T('rooms')} WHERE code = $1 FOR UPDATE`, [code]);
+      room = found.rows[0] || null;
+      if (room && !room.closed && Number(room.expires_at) >= now()) {
+        const members = (await client.query(
+          `SELECT COUNT(*)::int AS c FROM ${T('room_members')} WHERE room_id = $1`, [room.id])).rows[0].c;
+        const already = (await client.query(
+          `SELECT 1 AS x FROM ${T('room_members')} WHERE room_id = $1 AND device_id = $2`,
+          [room.id, req.deviceId])).rows.length > 0;
+        if (!already && members >= 2) full = true;
+        else if (!already) {
+          await client.query(`INSERT INTO ${T('room_members')} (room_id, device_id) VALUES ($1,$2)`,
+            [room.id, req.deviceId]);
+          joined = true;
+        }
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw e;
+    } finally { client.release(); }
     if (!room || room.closed || Number(room.expires_at) < now()) return res.status(404).json({ error: 'ルームが見つかりません。' });
-    const members = (await one(`SELECT COUNT(*)::int AS c FROM ${T('room_members')} WHERE room_id = $1`, [room.id])).c;
-    const already = await one(`SELECT 1 AS x FROM ${T('room_members')} WHERE room_id = $1 AND device_id = $2`, [room.id, req.deviceId]);
-    if (!already && members >= 2) return res.status(403).json({ error: 'このルームは1対1専用です。もう満員です。' });
-    if (!already) {
-      await q(`INSERT INTO ${T('room_members')} (room_id, device_id) VALUES ($1,$2)`, [room.id, req.deviceId]);
+    if (full) return res.status(403).json({ error: 'このルームは1対1専用です。もう満員です。' });
+    if (joined) {
       const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [room.id]);
       for (const m of mems) await notify(m.device_id, 'rinrin_join', req.profile, room.id, room.code);
     }
     res.json({ roomId: room.id, code: room.code });
+  }));
+  app.post('/api/rinrin/leave', h(async (req, res) => {
+    const roomId = Number((req.body || {}).roomId);
+    const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [roomId || 0]);
+    if (!room) return res.status(404).json({ error: 'ルームが見つかりません。' });
+    if (room.creator === req.deviceId) {
+      return res.status(400).json({ error: '作った方は「ルームを閉じる」を使ってください。' });
+    }
+    await q(`DELETE FROM ${T('room_members')} WHERE room_id = $1 AND device_id = $2`, [roomId, req.deviceId]);
+    res.json({ ok: true });
   }));
   app.post('/api/rinrin/close', h(async (req, res) => {
     const roomId = Number((req.body || {}).roomId);
@@ -703,7 +864,7 @@ function createApp(pool) {
     if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
       return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
     }
-    let payload = String((req.body || {}).payload || '').trim();
+    let payload = String((req.body || {}).payload || '').trim().slice(0, 300);
     if (payload.startsWith('WINNIE:')) payload = payload.slice('WINNIE:'.length).trim();
     let target = payload
       ? await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [payload])
@@ -728,8 +889,17 @@ function createApp(pool) {
              ON CONFLICT (scanner, target_public) DO NOTHING`, [req.deviceId, target.public_id, now()]);
     await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (scanner, target_public) DO NOTHING`, [target.device_id, req.profile.public_id, now()]);
-    /* コードを見せていた側の画面が変わるよう、成立した時だけお知らせする */
-    if (!wasEstablished) await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, null);
+    /* 受け取った側の画面をすぐチャットに切り替えるため、選んだルームも知らせる
+       （2026-12-13 ユーザー指示「受け取った側の画面が直ぐにチャットにならない」）。
+       ろんろん選択＝そのまま1対1チャット開始。れんれん選択＝招待した時に
+       group_invite で知らせるので、ここでは知らせない（間違ってろんろんを開かない）。
+       選択が無い旧来の読み取りは、成立した時だけ従来どおり知らせる。 */
+    const choice = String((req.body || {}).choice || '');
+    if (choice === 'ronron') {
+      await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, 'ronron');
+    } else if (choice !== 'renren' && !wasEstablished) {
+      await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, null);
+    }
     res.json({
       ok: true,
       established: await pairEstablished(req.deviceId, target.device_id),
@@ -766,7 +936,10 @@ function createApp(pool) {
     return null;
   }
   app.post('/api/groups/create', h(async (req, res) => {
-    const name = String((req.body || {}).name || '').trim();
+    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+      return res.status(429).json({ error: '作りすぎです。少し待ってからもう一度お試しください。' });
+    }
+    const name = cleanText((req.body || {}).name);
     if (!name || name.length > 40) return res.status(400).json({ error: 'グループ名は40文字まででお願いします。' });
     let row = null, code = null;
     for (let i = 0; i < 20 && !row; i++) {
@@ -781,10 +954,23 @@ function createApp(pool) {
     res.json({ groupId: row.id, name, code });
   }));
   app.post('/api/groups/join', h(async (req, res) => {
-    const code = String((req.body || {}).code || '').trim().toUpperCase();
+    /* コードの総当たり対策：入室の試行は1分間に10回まで */
+    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+    }
+    const code = String((req.body || {}).code || '').trim().toUpperCase().slice(0, 64);
     if (!code) return res.status(400).json({ error: 'コードを入れてください。' });
     const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE join_code = $1`, [code]);
     if (!g) return res.status(404).json({ error: 'コードが一致するグループがありません。コードを確かめてください。' });
+    /* ブロック関係にあるメンバーがいるグループにはコードでも入れない */
+    const blockedWithMember = await one(
+      `SELECT 1 AS x FROM ${T('group_members')} gm
+       JOIN ${T('profiles')} p ON p.device_id = gm.device_id
+       LEFT JOIN ${T('blocks')} b1 ON b1.device_id = $2 AND b1.blocked_public = p.public_id
+       LEFT JOIN ${T('blocks')} b2 ON b2.device_id = gm.device_id AND b2.blocked_device = $2
+       WHERE gm.group_id = $1 AND gm.device_id <> $2 AND (b1.device_id IS NOT NULL OR b2.device_id IS NOT NULL)
+       LIMIT 1`, [g.id, req.deviceId]);
+    if (blockedWithMember) return res.status(403).json({ error: 'このグループには入れません。' });
     const alreadyMember = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [g.id, req.deviceId]);
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [g.id, req.deviceId]);
@@ -793,6 +979,11 @@ function createApp(pool) {
       for (const m of mems) await notify(m.device_id, 'group_join', req.profile, g.id, g.name);
     }
     res.json({ ok: true, groupId: g.id, name: g.name, code: g.join_code });
+  }));
+  app.post('/api/groups/leave', h(async (req, res) => {
+    const gid = Number((req.body || {}).groupId);
+    await q(`DELETE FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [gid || 0, req.deviceId]);
+    res.json({ ok: true });
   }));
   app.post('/api/groups/invite', h(async (req, res) => {
     const gid = Number((req.body || {}).groupId);
@@ -804,13 +995,12 @@ function createApp(pool) {
       return res.status(403).json({ error: 'コードが一致した方だけを招待できます。' });
     }
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手を招待できません。' });
-    const alreadyMember = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [gid, target.device_id]);
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [gid, target.device_id]);
-    if (!alreadyMember) {
-      const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [gid]);
-      await notify(target.device_id, 'group_invite', req.profile, gid, g ? g.name : null);
-    }
+    /* 招待は意図した操作なので、既にメンバーでも知らせる。
+       受け取った側はそのままグループのチャット画面へ切り替わる。 */
+    const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [gid]);
+    await notify(target.device_id, 'group_invite', req.profile, gid, g ? g.name : null);
     res.json({ ok: true });
   }));
   app.get('/api/groups/mine', h(async (req, res) => {
@@ -935,6 +1125,8 @@ function createApp(pool) {
       return res.json({ status: 'matched', matchId: active.id, fixedId: fixed, partnerId: await partnerFixedId(other) });
     }
     const hist = await historyPartners(req.deviceId);
+    /* 画面を閉じた人の待ち行列（90秒以上更新なし）は相手にしない */
+    await q(`DELETE FROM ${T('match_queue')} WHERE created_at < $1`, [now() - 90000]);
     const waiting = await q(`SELECT * FROM ${T('match_queue')} WHERE device_id <> $1 ORDER BY created_at ASC`, [req.deviceId]);
     const rank = (w) => {
       if (preferDevice && w.device_id === preferDevice) return 0;
@@ -964,6 +1156,7 @@ function createApp(pool) {
     }
     await q(`INSERT INTO ${T('match_queue')} (device_id, created_at, prefer_device, exclude_device) VALUES ($1,$2,$3,$4)
              ON CONFLICT (device_id) DO UPDATE SET
+               created_at = EXCLUDED.created_at,
                prefer_device = COALESCE(EXCLUDED.prefer_device, ${T('match_queue')}.prefer_device),
                exclude_device = COALESCE(EXCLUDED.exclude_device, ${T('match_queue')}.exclude_device)`,
       [req.deviceId, now(), preferDevice, excludeDevice]);
@@ -1015,7 +1208,7 @@ function createApp(pool) {
       threads.push({
         id: r.id, category: r.category, title: r.title, label: r.creator_label, createdAt: Number(r.created_at),
         replyCount: (await one(
-          `SELECT COUNT(*)::int AS c FROM ${T('messages')} WHERE channel_type='thread' AND channel_id=$1 AND deleted = 0`,
+          `SELECT COUNT(*)::int AS c FROM ${T('messages')} WHERE channel_type='thread' AND channel_id=$1 AND deleted = 0 AND hidden = 0`,
           [String(r.id)])).c,
       });
     }
@@ -1023,7 +1216,7 @@ function createApp(pool) {
   }));
   app.post('/api/board/threads', h(async (req, res) => {
     const category = String((req.body || {}).category || '');
-    const title = String((req.body || {}).title || '').trim();
+    const title = cleanText((req.body || {}).title);
     if (!CATEGORIES.includes(category)) return res.status(400).json({ error: '種類を選んでください。' });
     if (!title || title.length > 100) return res.status(400).json({ error: 'タイトルは100文字まででお願いします。' });
     if (!(await rateOk(req.deviceId))) return res.status(429).json({ error: '送りすぎだよ。少し待ってから送ってください。' });
@@ -1187,9 +1380,18 @@ function createApp(pool) {
     res.json({ ok: true });
   }));
 
+  /* 知らないAPIはHTMLではなくJSONで返す（画面側が正しく案内できるように） */
+  app.use('/api', (req, res) => res.status(404).json({ error: '見つかりませんでした。' }));
+
   app.use((err, req, res, next) => {
-    console.error(err);
     if (res.headersSent) return next(err);
+    if (err && err.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: '送られた内容を読み取れませんでした。' });
+    }
+    if (err && err.type === 'entity.too.large') {
+      return res.status(413).json({ error: '内容が大きすぎます。小さくしてお試しください。' });
+    }
+    console.error(err);
     res.status(500).json({ error: 'うまくいきませんでした。少し待ってからお試しください。' });
   });
 
