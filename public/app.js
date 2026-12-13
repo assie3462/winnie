@@ -349,7 +349,7 @@ const ROOM_CARDS = [
   ['renren', 'れんれんルーム', 'コードが一致したら入れるグループです。'],
   ['runrun', 'るんるんルーム', '知らない方とランダムに1対1でお話しします。名前は固定です。'],
   ['ranran', 'らんらんルーム', 'SNSでログイン認証を完了された方だけが入れます。'],
-  ['ronron', 'ろんろんルーム', 'QRコードの交換が成立した方とだけ1対1でお話しできます。'],
+  ['ronron', 'ろんろんルーム', 'コードが一致した方と1対1でお話しできます。'],
   ['board', '名無しさんルーム', '匿名の掲示板です。'],
 ];
 function renderRoomCards() {
@@ -758,7 +758,7 @@ async function loadPairs() {
     const wrap = $('#pairList');
     wrap.innerHTML = '';
     if (!r.pairs.length) {
-      wrap.innerHTML = '<div class="small-note">まだ交換が成立した方はいません。ホームでお互いのコードを読み取り合ってください。</div>';
+      wrap.innerHTML = '<div class="small-note">まだコードが一致した方はいません。ホームでお相手のコードを読み取ってください。</div>';
       return;
     }
     r.pairs.forEach((p) => {

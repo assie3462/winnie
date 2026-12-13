@@ -399,7 +399,7 @@ function createApp(pool) {
     if (type === 'pair') {
       const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
       if (!other) return { ok: false, error: 'お相手が見つかりません。' };
-      if (!(await pairEstablished(deviceId, other.device_id))) return { ok: false, error: 'QRコードの交換が成立した方とだけお話しできます。' };
+      if (!(await pairEstablished(deviceId, other.device_id))) return { ok: false, error: 'コードが一致した方とだけお話しできます。' };
       if (await mutuallyBlocked(deviceId, other.device_id)) return { ok: false, error: 'お相手とお話しできません。' };
       return { ok: true, label: normalLabel, channelId: pairKey(p, other) };
     }
@@ -532,8 +532,11 @@ function createApp(pool) {
     if (!target) return res.status(404).json({ error: '相手が見つかりません。' });
     if (target.device_id === req.deviceId) return res.status(400).json({ error: '自分のコードです。' });
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手と交換できません。' });
+    /* コードが一致したらチャット可能（2026-12-13 ユーザー指示。双方向スキャン待ちより優先） */
     await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (scanner, target_public) DO NOTHING`, [req.deviceId, target.public_id, now()]);
+    await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
+             ON CONFLICT (scanner, target_public) DO NOTHING`, [target.device_id, req.profile.public_id, now()]);
     res.json({
       ok: true,
       established: await pairEstablished(req.deviceId, target.device_id),
@@ -600,7 +603,7 @@ function createApp(pool) {
     const target = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [String((req.body || {}).publicId || '')]);
     if (!target) return res.status(404).json({ error: 'お相手が見つかりません。' });
     if (!(await pairEstablished(req.deviceId, target.device_id))) {
-      return res.status(403).json({ error: 'QRコードの交換が成立した方だけを招待できます。' });
+      return res.status(403).json({ error: 'コードが一致した方だけを招待できます。' });
     }
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手を招待できません。' });
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
