@@ -608,11 +608,10 @@ function createChat(container, type, id, title) {
       <button type="button" class="voice-orb" aria-label="通話を終わる">
         <span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
       </button>
-      <div class="voice-status">通話中…</div>
+      <div class="voice-status">通話中… 話してください<br>（話し終わると自動で届きます）</div>
+      <div class="voice-hint">丸を押すと終わります</div>
       <div class="voice-actions">
-        <button type="button" class="btn small voice-mute">ミュート</button>
         <button type="button" class="btn small voice-retry hidden">もう一度送る</button>
-        <button type="button" class="btn small voice-end">終了</button>
       </div>
     </div>` : ''}
     <form class="chat-form">
@@ -767,14 +766,12 @@ function setupVoicePanel(box, type, id, hooks) {
   const orb = box.querySelector('.voice-orb');
   const status = box.querySelector('.voice-status');
   const actions = box.querySelector('.voice-actions');
-  const muteBtn = box.querySelector('.voice-mute');
   const retryBtn = box.querySelector('.voice-retry');
-  const endBtn = box.querySelector('.voice-end');
   const bars = [...box.querySelectorAll('.voice-wave i')];
   const supported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   const seenAudio = new Set();
   const playQueue = [];
-  let callActive = false, muted = false, playingCall = false;
+  let callActive = false, playingCall = false;
   let stream = null, recorder = null, chunks = [], segStart = 0;
   let speechSeen = false, lastSpeechAt = 0, noiseFloor = 0.02, level = 0;
   let audioCtx = null, raf = 0, vadTimer = null, refreshTimer = null;
@@ -796,8 +793,7 @@ function setupVoicePanel(box, type, id, hooks) {
   function idleStatus() {
     if (!callActive) return;
     if (playingCall) status.textContent = '相手の声が流れています…';
-    else if (muted) status.textContent = 'ミュート中です。相手の声は聞こえます。';
-    else status.textContent = '通話中… 話してください（話し終わると自動で届きます）';
+    else status.innerHTML = '通話中… 話してください<br>（話し終わると自動で届きます）';
   }
   function pickMime() {
     const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
@@ -854,7 +850,7 @@ function setupVoicePanel(box, type, id, hooks) {
     recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size) chunks.push(e.data); });
     recorder.addEventListener('stop', () => {
       const seconds = Math.max(1, Math.round((Date.now() - segStart) / 1000));
-      const hadSpeech = speechSeen && !muted && !discardNext;
+      const hadSpeech = speechSeen && !discardNext;
       discardNext = false;
       const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || '' });
       recorder = null;
@@ -867,7 +863,7 @@ function setupVoicePanel(box, type, id, hooks) {
     if (!callActive) return;
     const now = Date.now();
     const threshold = Math.max(0.045, noiseFloor * 2.6);
-    if (!muted && !playingCall && level > threshold) { speechSeen = true; lastSpeechAt = now; }
+    if (!playingCall && level > threshold) { speechSeen = true; lastSpeechAt = now; }
     else if (level < noiseFloor) noiseFloor = Math.max(0.008, noiseFloor * 0.98 + level * 0.02);
     if (!recorder || recorder.state !== 'recording') return;
     const dur = now - segStart;
@@ -901,7 +897,7 @@ function setupVoicePanel(box, type, id, hooks) {
     } finally {
       playingCall = false;
       orb.classList.remove('speaking');
-      if (stream && !muted) stream.getAudioTracks().forEach((t) => { t.enabled = true; });
+      if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = true; });
       if (callActive) idleStatus();
       playNext();
     }
@@ -927,11 +923,9 @@ function setupVoicePanel(box, type, id, hooks) {
         return;
       }
     }
-    callActive = true; muted = false;
-    muteBtn.textContent = 'ミュート';
+    callActive = true;
     panel.classList.remove('hidden'); // 大きな丸は通話中だけ
     callBtn.classList.add('in-call');
-    callBtn.textContent = '終了';
     orb.classList.add('recording');
     idleStatus();
     try {
@@ -980,14 +974,6 @@ function setupVoicePanel(box, type, id, hooks) {
   }
   orb.addEventListener('click', () => { if (callActive) endCall(); });
   callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); });
-  endBtn.addEventListener('click', () => endCall());
-  muteBtn.addEventListener('click', () => {
-    muted = !muted;
-    muteBtn.textContent = muted ? 'ミュート解除' : 'ミュート';
-    if (stream) stream.getAudioTracks().forEach((t) => { t.enabled = !muted && !playingCall; });
-    if (muted) { discardNext = true; if (recorder && recorder.state === 'recording') recorder.stop(); }
-    idleStatus();
-  });
   retryBtn.addEventListener('click', () => {
     if (!pendingRetry) return;
     const seg = pendingRetry; pendingRetry = null;
