@@ -42,6 +42,7 @@ body {
   font-family: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-size: 17px; line-height: 1.65;
   padding-bottom: 100px;
+  overflow-x: clip;
 }
 /* 黒板の木枠と四隅の陰 */
 body::after {
@@ -102,7 +103,10 @@ main { max-width: 760px; margin: 0 auto; padding: 10px 16px 20px; }
 .mascot-tagline { font-size: 16px; font-weight: 700; color: var(--ink); margin: 12px 4px 2px; }
 .mascot-sub { font-size: 14px; color: var(--muted); margin: 2px 4px 0; }
 
-/* ルームカード（左にまるいアイコンチップ） */
+/* ルームカード（左にまるいアイコンチップ）
+ * PC版とスマホ版で同じ構成：ホームは常に2列（2026-12-13 ユーザー指示） */
+#roomCards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+#roomCards .room-card { margin: 0; min-width: 0; }
 .room-card { cursor: pointer; position: relative; padding-left: 88px; min-height: 82px; transition: transform 0.12s ease, box-shadow 0.12s ease; }
 .room-card:active { transform: scale(0.98); }
 .room-card::before {
@@ -151,7 +155,7 @@ select.input {
 }
 
 .btn {
-  white-space: nowrap;
+  white-space: normal; overflow-wrap: anywhere; max-width: 100%; text-align: center;
   background: linear-gradient(180deg, #1cc93a, var(--green)); color: #fff; border: none;
   border-radius: 999px; padding: 10px 20px; min-height: 46px; font-weight: 800; cursor: pointer;
   box-shadow: 0 4px 10px rgba(7, 177, 35, 0.28);
@@ -204,7 +208,7 @@ select.input {
 }
 .msg.faded { opacity: 0.65; font-style: italic; }
 .chat-form { display: flex; gap: 8px; margin-top: 10px; }
-.chat-form .input { flex: 1; border-radius: 999px; }
+.chat-form .input { flex: 1; min-width: 0; border-radius: 999px; }
 
 .thread-item, .group-item, .pair-item, .room-item {
   border: 2px solid var(--line); border-radius: 20px; padding: 12px 14px; margin: 8px 0;
@@ -221,12 +225,13 @@ select.input {
   position: fixed; left: 10px; right: 10px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 40;
   display: flex; background: rgba(22, 40, 31, 0.94);
   border: 2px solid var(--line); border-radius: 999px;
-  box-shadow: var(--shadow-lg); padding: 6px;
+  box-shadow: var(--shadow-lg); padding: 6px 4px;
   max-width: 740px; margin: 0 auto;
 }
 #tabbar .tab {
-  flex: 1; background: transparent; border: none; color: var(--muted);
-  border-radius: 999px; padding: 10px 1px; font-size: 12px; font-weight: 700; cursor: pointer; min-height: 46px; white-space: nowrap;
+  flex: 1; min-width: 0; background: transparent; border: none; color: var(--muted);
+  border-radius: 999px; padding: 10px 0; font-size: clamp(10px, 3vw, 15px); letter-spacing: -0.04em;
+  font-weight: 700; cursor: pointer; min-height: 46px; white-space: nowrap;
   transition: background 0.12s ease, color 0.12s ease;
 }
 #tabbar .tab:last-child { flex: 1.3; }
@@ -241,10 +246,15 @@ select.input {
   padding: 20px; max-width: 420px; width: 100%; box-shadow: var(--shadow-lg);
 }
 
-@media (min-width: 700px) {
-  #roomCards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
-  #roomCards .room-card { margin: 0; }
-  #tabbar .tab { font-size: 15px; }
+/* スマホ幅でもPC版と同じ画面構成。寸法だけ縮めて2列・7タブを保つ */
+@media (max-width: 699px) {
+  main { padding-left: 14px; padding-right: 14px; }
+  #roomCards { gap: 10px; }
+  .room-card { padding: 14px 8px 14px 48px; min-height: 118px; border-radius: 20px; }
+  .room-card::before { left: 8px; width: 32px; height: 32px; font-size: 17px; }
+  .room-name { font-size: 15px; line-height: 1.4; }
+  .room-desc { font-size: 13px; line-height: 1.55; }
+  .qr { width: min(200px, 100%); height: auto; aspect-ratio: 1; }
 }
 
 img { max-width: 100%; }
