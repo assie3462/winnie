@@ -48,8 +48,11 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.groups_tbl (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
   creator TEXT NOT NULL,
-  created_at BIGINT NOT NULL
+  created_at BIGINT NOT NULL,
+  join_code TEXT
 );
+ALTER TABLE ${SCHEMA}.groups_tbl ADD COLUMN IF NOT EXISTS join_code TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_join_code ON ${SCHEMA}.groups_tbl (join_code) WHERE join_code IS NOT NULL;
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.group_members (
   group_id INTEGER NOT NULL,
   device_id TEXT NOT NULL,
@@ -550,13 +553,45 @@ function createApp(pool) {
   }));
 
   /* ---------- れんれんルーム ---------- */
+  /* コードが一致したら入室してチャットできます（2026-12-13 ユーザー指示） */
+  async function ensureGroupCode(g) {
+    if (g.join_code) return g.join_code;
+    for (let i = 0; i < 20; i++) {
+      const code = randomCode();
+      try {
+        const rows = await q(
+          `UPDATE ${T('groups_tbl')} SET join_code = $1 WHERE id = $2 AND join_code IS NULL RETURNING join_code`,
+          [code, g.id]);
+        if (rows.length) return rows[0].join_code;
+        const cur = await one(`SELECT join_code FROM ${T('groups_tbl')} WHERE id = $1`, [g.id]);
+        if (cur && cur.join_code) return cur.join_code;
+      } catch (e) { if (e.code !== '23505') throw e; }
+    }
+    return null;
+  }
   app.post('/api/groups/create', h(async (req, res) => {
     const name = String((req.body || {}).name || '').trim();
     if (!name || name.length > 40) return res.status(400).json({ error: 'グループ名は40文字まででお願いします。' });
-    const row = await one(`INSERT INTO ${T('groups_tbl')} (name, creator, created_at) VALUES ($1,$2,$3) RETURNING id`,
-      [name, req.deviceId, now()]);
+    let row = null, code = null;
+    for (let i = 0; i < 20 && !row; i++) {
+      code = randomCode();
+      try {
+        row = await one(`INSERT INTO ${T('groups_tbl')} (name, creator, created_at, join_code) VALUES ($1,$2,$3,$4) RETURNING id`,
+          [name, req.deviceId, now(), code]);
+      } catch (e) { if (e.code !== '23505') throw e; }
+    }
+    if (!row) return res.status(500).json({ error: 'グループを作れませんでした。もう一度お試しください。' });
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)`, [row.id, req.deviceId]);
-    res.json({ groupId: row.id, name });
+    res.json({ groupId: row.id, name, code });
+  }));
+  app.post('/api/groups/join', h(async (req, res) => {
+    const code = String((req.body || {}).code || '').trim().toUpperCase();
+    if (!code) return res.status(400).json({ error: 'コードを入れてください。' });
+    const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE join_code = $1`, [code]);
+    if (!g) return res.status(404).json({ error: 'コードが一致するグループがありません。コードを確かめてください。' });
+    await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
+             ON CONFLICT (group_id, device_id) DO NOTHING`, [g.id, req.deviceId]);
+    res.json({ ok: true, groupId: g.id, name: g.name, code: g.join_code });
   }));
   app.post('/api/groups/invite', h(async (req, res) => {
     const gid = Number((req.body || {}).groupId);
@@ -579,7 +614,7 @@ function createApp(pool) {
     const groups = [];
     for (const g of rows) {
       groups.push({
-        groupId: g.id, name: g.name,
+        groupId: g.id, name: g.name, code: await ensureGroupCode(g),
         memberCount: (await one(`SELECT COUNT(*)::int AS c FROM ${T('group_members')} WHERE group_id = $1`, [g.id])).c,
       });
     }

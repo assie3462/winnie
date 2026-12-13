@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" href="splash.jpg" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab10">
+<link rel="stylesheet" href="style.css?v=20261213-tab11">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -137,11 +137,15 @@
   <!-- れんれんルーム -->
   <section id="view-renren" class="view hidden">
     <h2>れんれんルーム</h2>
-    <p class="note">QRコードの交換が成立した方だけを招待できるグループです。</p>
+    <p class="note">グループのコードが一致したら、入ってお話しできます。QRコードの交換が成立した方を招待することもできます。</p>
     <div class="card">
       <div class="row wrap">
         <input id="renrenName" class="input grow" type="text" maxlength="40" placeholder="グループの名前">
         <button id="renrenCreate" class="btn">グループを作る</button>
+      </div>
+      <div class="row wrap">
+        <input id="renrenCode" class="input grow" type="text" placeholder="グループのコード" autocomplete="off">
+        <button id="renrenJoin" class="btn ghost">コードで入る</button>
       </div>
       <div id="renrenList"></div>
     </div>
@@ -240,6 +244,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab10"></script>
+<script src="app.js?v=20261213-tab11"></script>
 </body>
 </html>

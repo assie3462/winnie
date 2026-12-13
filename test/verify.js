@@ -116,6 +116,15 @@ async function main() {
   const cPub = (await call(C, 'GET', '/api/qr/mine')).json.publicId;
   r = await call(A, 'POST', '/api/groups/invite', { groupId: gid, publicId: cPub });
   check('未交換の相手は招待403', r.status === 403);
+  r = await call(A, 'GET', '/api/groups/mine');
+  const gCode = r.json.groups.find((g) => g.groupId === gid)?.code;
+  check('グループにコードが付く', !!gCode);
+  r = await call(C, 'POST', '/api/groups/join', { code: 'ZZZZZZZZ' });
+  check('コード不一致は入室404', r.status === 404);
+  r = await call(C, 'POST', '/api/groups/join', { code: gCode.toLowerCase() });
+  check('コード一致で入室OK（未交換でも）', r.status === 200 && r.json.groupId === gid);
+  r = await call(C, 'POST', '/api/messages', { type: 'group', id: String(gid), body: 'れんれん、こんにちは' });
+  check('コード入室後にチャット送信OK', r.status === 200);
 
   console.log('[るんるん・らんらん・掲示板]');
   const D = { deviceId: 'device-dddd-0004', token: null };

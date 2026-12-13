@@ -346,7 +346,7 @@ async function loadBlocks() {
 /* ---------- ホームのルームカード ---------- */
 const ROOM_CARDS = [
   ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームです。コードかQRコードで招待できます。'],
-  ['renren', 'れんれんルーム', 'QRコードの交換が成立した方だけのグループです。'],
+  ['renren', 'れんれんルーム', 'コードが一致したら入れるグループです。'],
   ['runrun', 'るんるんルーム', '知らない方とランダムに1対1でお話しします。名前は固定です。'],
   ['ranran', 'らんらんルーム', 'SNSでログイン認証を完了された方だけが入れます。'],
   ['ronron', 'ろんろんルーム', 'QRコードの交換が成立した方とだけ1対1でお話しできます。'],
@@ -593,9 +593,21 @@ $('#renrenCreate').addEventListener('click', async () => {
   const name = $('#renrenName').value.trim();
   if (!name) return;
   try {
-    await post('/api/groups/create', { name });
+    const g = await post('/api/groups/create', { name });
     $('#renrenName').value = '';
-    loadGroups();
+    await loadGroups();
+    createChat($('#renrenChat'), 'group', String(g.groupId), g.name);
+    if (g.code) alert(`グループを作りました。コードは「${g.code}」です。お相手に伝えてください。`);
+  } catch (e) { alert(e.message); }
+});
+$('#renrenJoin').addEventListener('click', async () => {
+  const code = $('#renrenCode').value.trim();
+  if (!code) return;
+  try {
+    const g = await post('/api/groups/join', { code });
+    $('#renrenCode').value = '';
+    await loadGroups();
+    createChat($('#renrenChat'), 'group', String(g.groupId), g.name);
   } catch (e) { alert(e.message); }
 });
 async function loadGroups() {
@@ -611,6 +623,12 @@ async function loadGroups() {
       title.innerHTML = `<span class="t"></span> <span class="small-note">${gr.memberCount}人</span>`;
       title.querySelector('.t').textContent = gr.name;
       d.appendChild(title);
+      if (gr.code) {
+        const codeLine = document.createElement('div');
+        codeLine.className = 'small-note';
+        codeLine.textContent = `コード：${gr.code}（お相手に伝えると、コードで入れます）`;
+        d.appendChild(codeLine);
+      }
       const row = document.createElement('div');
       row.className = 'row wrap';
       const open = document.createElement('button');
