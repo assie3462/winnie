@@ -1144,6 +1144,15 @@ function openRinrin(roomId, code) {
   });
   chatEl.appendChild(leaveBtn);
 }
+/* 一覧の行をタップしたらチャットが開く（「開く」ボタンは置かない）。
+   行の中のボタン・選択欄を押した時は開かない。 */
+function rowTap(el, fn) {
+  el.classList.add('tappable');
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('button, select, input, a, textarea')) return;
+    fn();
+  });
+}
 async function loadRinrinMine() {
   try {
     const r = await api('/api/rinrin/mine');
@@ -1154,11 +1163,7 @@ async function loadRinrinMine() {
       d.className = 'room-item';
       d.innerHTML = `<span class="t">コード：${room.code}</span> `;
       d.appendChild(talkButton('room', room.roomId, () => openRinrin(room.roomId, room.code)));
-      const btn = document.createElement('button');
-      btn.className = 'btn ghost small';
-      btn.textContent = '開く';
-      btn.addEventListener('click', () => openRinrin(room.roomId, room.code));
-      d.appendChild(btn);
+      rowTap(d, () => openRinrin(room.roomId, room.code));
       wrap.appendChild(d);
     });
   } catch {}
@@ -1209,11 +1214,7 @@ async function loadGroups() {
       row.className = 'row wrap';
       const openGroup = () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name);
       row.appendChild(talkButton('group', gr.groupId, openGroup));
-      const open = document.createElement('button');
-      open.className = 'btn ghost small';
-      open.textContent = '開く';
-      open.addEventListener('click', openGroup);
-      row.appendChild(open);
+      rowTap(d, openGroup);
       const leave = document.createElement('button');
       leave.className = 'btn ghost small';
       leave.textContent = 'グループから出る';
@@ -1403,11 +1404,7 @@ async function loadPairs() {
       /* 「お話しする」で相手に通知が行き、自分のチャットも開きます */
       d.appendChild(name);
       d.appendChild(talkButton('pair', p.publicId, open));
-      const btn = document.createElement('button');
-      btn.className = 'btn ghost small';
-      btn.textContent = '開く';
-      btn.addEventListener('click', open);
-      d.appendChild(btn);
+      rowTap(d, open);
       wrap.appendChild(d);
     });
   } catch {}
@@ -1468,11 +1465,8 @@ async function loadThreads() {
       const meta = document.createElement('div');
       meta.className = 'small-note';
       meta.textContent = `${t.label} ・ 返信 ${t.replyCount} 件`;
-      const btn = document.createElement('button');
-      btn.className = 'btn ghost small';
-      btn.textContent = '開く';
-      btn.addEventListener('click', () => openThread(t.id, t.title));
-      d.appendChild(head); d.appendChild(meta); d.appendChild(btn);
+      d.appendChild(head); d.appendChild(meta);
+      rowTap(d, () => openThread(t.id, t.title));
       wrap.appendChild(d);
     });
   } catch {}
@@ -1706,13 +1700,8 @@ function showNotice(ev) {
   if (ev.type === 'exchange') {
     addBtn('ろんろんルームへ', () => openFromNotice(ev));
     addBtn('れんれんルームへ', () => showView('renren'), true);
-  } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
-    addBtn('グループを開く', () => openFromNotice(ev));
-  } else if (ev.type === 'talk') {
-    addBtn('チャットを開く', () => openFromNotice(ev));
-  } else if (ev.type === 'rinrin_join' || ev.type === 'message') {
-    addBtn('開く', () => openFromNotice(ev));
   }
+  /* 「開く」ボタンは置かない。バー自体をタップしたら開く（下の処理）。 */
   addBtn('閉じる', () => {}, true);
   /* バー自体をタップしても、すぐにチャットが開きます */
   if (ev.type === 'talk' || ev.type === 'message' || ev.type === 'group_invite' || ev.type === 'group_join' || ev.type === 'rinrin_join') {

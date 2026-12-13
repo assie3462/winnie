@@ -429,7 +429,7 @@ img, video { max-width: 100%; }
   background: rgba(24, 44, 34, 0.97); border: 2px solid var(--mint-strong);
   border-radius: 22px; padding: 12px 14px; box-shadow: var(--shadow-lg);
 }
-.notice.tappable { cursor: pointer; }
+.tappable { cursor: pointer; }
 .notice-text { font-weight: 800; color: var(--green-deep); overflow-wrap: anywhere; }
 .notice .row { margin: 8px 0 0; }
 

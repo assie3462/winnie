@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab54');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab55');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -608,11 +608,12 @@ async function main() {
     && appSrc.includes("talkButton('room'"));
   check('画面: 通知タップですぐチャットが開く（バー・ブラウザ通知）',
     appSrc.includes("ev.type === 'message' || ev.type === 'talk'")
-    && appSrc.includes('チャットを開く') && appSrc.includes('winnie-open-notice')
+    && !appSrc.includes("addBtn('チャットを開く'") && !appSrc.includes("addBtn('グループを開く'") && !appSrc.includes("addBtn('開く'") && !appSrc.includes("textContent = '開く'")
+    && appSrc.includes('function rowTap') && appSrc.includes('winnie-open-notice')
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v54'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v55'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {
