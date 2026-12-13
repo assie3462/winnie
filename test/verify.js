@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab46');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab47');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -528,6 +528,11 @@ async function main() {
     appSrc.includes('forceScroll = true') && appSrc.includes('const firstLoad = !hasLoaded'));
   check('画面: iPhoneで再生できるmp4を優先録音',
     appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
+  check('画面: 音声ボタンは送るボタンの左・説明は短くチャット外・大きな丸は通話中だけ',
+    appSrc.indexOf('voice-call-btn') > 0
+    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送る')
+    && appSrc.includes('音声ボタンで通話っぽく話せます')
+    && appSrc.includes('voice-panel hidden'));
   check('画面: 送れなかった理由と再送ボタン',
     appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
 

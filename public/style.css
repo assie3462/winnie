@@ -515,6 +515,15 @@ img, video { max-width: 100%; }
 }
 
 /* 音声チャット（GPTの音声モード風：大きな丸ボタン＋波形） */
+.voice-panel.hidden { display: none; }
+.voice-call-btn {
+  min-width: 56px; min-height: 52px; padding: 0 10px; border: none; border-radius: 999px; cursor: pointer;
+  background: radial-gradient(circle at 32% 28%, #d8ffd2 0%, #7ed957 45%, #07b123 100%);
+  color: #0c3a10; font-size: 15px; font-weight: bold; white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(7, 177, 35, 0.35); -webkit-tap-highlight-color: transparent;
+}
+.voice-call-btn.in-call { background: #e4572e; color: #fff; }
+.voice-call-btn.unsupported { opacity: 0.45; cursor: not-allowed; }
 .voice-panel {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   margin-top: 12px; padding: 14px 10px 12px;
@@ -548,7 +557,7 @@ img, video { max-width: 100%; }
   background: rgba(255, 255, 255, 0.95);
   transform-origin: center; transform: scaleY(0.18);
 }
-.voice-note { font-size: 13.5px; line-height: 1.6; text-align: center; opacity: 0.85; }
+.voice-note { font-size: 13px; line-height: 1.5; text-align: center; opacity: 0.8; margin-top: 6px; }
 .voice-orb.speaking { box-shadow: 0 0 0 10px rgba(255, 217, 201, 0.30), 0 0 0 22px rgba(255, 217, 201, 0.14), 0 10px 30px rgba(7, 177, 35, 0.55); }
 .voice-status { font-size: 15px; line-height: 1.6; text-align: center; color: var(--ink); overflow-wrap: anywhere; }
 .voice-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }

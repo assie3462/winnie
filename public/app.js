@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 46; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 47; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -604,13 +604,12 @@ function createChat(container, type, id, title) {
   box.innerHTML = `
     <div class="chat-title"></div>
     <div class="messages"></div>
-    ${voiceOk ? `<div class="voice-panel">
-      <button type="button" class="voice-orb" aria-label="音声で話す">
+    ${voiceOk ? `<div class="voice-panel hidden">
+      <button type="button" class="voice-orb" aria-label="通話を終わる">
         <span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
       </button>
-      <div class="voice-status">押して通話っぽく話す</div>
-      <div class="voice-note">話し終わると自動で届きます。相手の声も自動で流れます。</div>
-      <div class="voice-actions hidden">
+      <div class="voice-status">通話中…</div>
+      <div class="voice-actions">
         <button type="button" class="btn small voice-mute">ミュート</button>
         <button type="button" class="btn small voice-retry hidden">もう一度送る</button>
         <button type="button" class="btn small voice-end">終了</button>
@@ -618,8 +617,10 @@ function createChat(container, type, id, title) {
     </div>` : ''}
     <form class="chat-form">
       <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
+      ${voiceOk ? '<button type="button" class="voice-call-btn" aria-label="音声チャットを始める">音声</button>' : ''}
       <button class="btn" type="submit">送る</button>
-    </form>`;
+    </form>
+    ${voiceOk ? '<div class="voice-note">音声ボタンで通話っぽく話せます。話し終わると自動で届きます。</div>' : ''}`;
   let voicePanel = null;
   box.querySelector('.chat-title').textContent = title;
   container.appendChild(box);
@@ -760,6 +761,9 @@ async function blobToBase64(blob) {
 function setupVoicePanel(box, type, id, hooks) {
   const refreshChat = hooks.refresh;
   const onSent = hooks.onSent;
+  const panel = box.querySelector('.voice-panel');
+  const callBtn = box.querySelector('.voice-call-btn');
+  const note = box.querySelector('.voice-note');
   const orb = box.querySelector('.voice-orb');
   const status = box.querySelector('.voice-status');
   const actions = box.querySelector('.voice-actions');
@@ -784,9 +788,9 @@ function setupVoicePanel(box, type, id, hooks) {
   };
   setBars(0.18);
   if (!supported) {
-    orb.disabled = true;
-    orb.classList.add('unsupported');
-    status.textContent = 'この端末では音声は使えません。文字で送ってください。';
+    callBtn.disabled = true;
+    callBtn.classList.add('unsupported');
+    if (note) note.textContent = 'この端末では音声は使えません。文字で送ってください。';
     return { onNewMessages() {}, endCall() {} };
   }
   function idleStatus() {
@@ -845,7 +849,7 @@ function setupVoicePanel(box, type, id, hooks) {
   function startSegment() {
     if (!callActive || !stream) return;
     recorder = makeRecorder();
-    if (!recorder) { status.textContent = 'この端末では音声は使えません。文字で送ってください。'; endCall(); return; }
+    if (!recorder) { if (note) note.textContent = 'この端末では音声は使えません。文字で送ってください。'; endCall(true); return; }
     chunks = []; speechSeen = false; segStart = Date.now(); lastSpeechAt = segStart;
     recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size) chunks.push(e.data); });
     recorder.addEventListener('stop', () => {
@@ -919,13 +923,15 @@ function setupVoicePanel(box, type, id, hooks) {
     } catch {
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
       catch {
-        status.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
+        if (note) note.textContent = 'マイクが使えません。ブラウザの設定でマイクを許可してください。文字でも送れます。';
         return;
       }
     }
     callActive = true; muted = false;
     muteBtn.textContent = 'ミュート';
-    actions.classList.remove('hidden');
+    panel.classList.remove('hidden'); // 大きな丸は通話中だけ
+    callBtn.classList.add('in-call');
+    callBtn.textContent = '終了';
     orb.classList.add('recording');
     idleStatus();
     try {
@@ -965,13 +971,15 @@ function setupVoicePanel(box, type, id, hooks) {
     stream = null;
     if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
     playQueue.length = 0;
-    actions.classList.add('hidden');
+    panel.classList.add('hidden');
+    callBtn.classList.remove('in-call');
+    callBtn.textContent = '音声';
     orb.classList.remove('recording', 'speaking');
     setBars(0.18);
-    if (wasActive && !silent) status.textContent = '通話を終わりました。押すとまた話せます。';
-    else if (!silent) status.textContent = '押して通話っぽく話す';
+    if (wasActive && !silent && note) note.textContent = '通話を終わりました。音声ボタンでまた話せます。';
   }
-  orb.addEventListener('click', () => { if (callActive) endCall(); else startCall(); });
+  orb.addEventListener('click', () => { if (callActive) endCall(); });
+  callBtn.addEventListener('click', () => { if (callActive) endCall(); else startCall(); });
   endBtn.addEventListener('click', () => endCall());
   muteBtn.addEventListener('click', () => {
     muted = !muted;
