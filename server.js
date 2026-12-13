@@ -133,6 +133,11 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.send_log (
   sent_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_send_log ON ${SCHEMA}.send_log(device_id, sent_at);
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.scan_log (
+  device_id TEXT NOT NULL,
+  sent_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scan_log ON ${SCHEMA}.scan_log(device_id, sent_at);
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.admin_login_fails (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -223,18 +228,18 @@ function createApp(pool) {
   }
 
   /* ---------- 送信回数の制限（1分間に10件まで。トランザクションで数えます） ---------- */
-  async function rateOk(deviceId) {
+  async function rateOk(deviceId, table = 'send_log', limit = 10) {
     const t = now();
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       /* 同じ端末の同時送信を直列化する */
       await client.query(`SELECT device_id FROM ${T('profiles')} WHERE device_id = $1 FOR UPDATE`, [deviceId]);
-      await client.query(`DELETE FROM ${T('send_log')} WHERE device_id = $1 AND sent_at < $2`, [deviceId, t - 60000]);
+      await client.query(`DELETE FROM ${T(table)} WHERE device_id = $1 AND sent_at < $2`, [deviceId, t - 60000]);
       const r = await client.query(
-        `SELECT COUNT(*)::int AS c FROM ${T('send_log')} WHERE device_id = $1 AND sent_at >= $2`, [deviceId, t - 60000]);
-      if (r.rows[0].c >= 10) { await client.query('COMMIT'); return false; }
-      await client.query(`INSERT INTO ${T('send_log')} (device_id, sent_at) VALUES ($1,$2)`, [deviceId, t]);
+        `SELECT COUNT(*)::int AS c FROM ${T(table)} WHERE device_id = $1 AND sent_at >= $2`, [deviceId, t - 60000]);
+      if (r.rows[0].c >= limit) { await client.query('COMMIT'); return false; }
+      await client.query(`INSERT INTO ${T(table)} (device_id, sent_at) VALUES ($1,$2)`, [deviceId, t]);
       await client.query('COMMIT');
       return true;
     } catch (e) {
@@ -247,6 +252,7 @@ function createApp(pool) {
   async function cleanup() {
     const t = now();
     await q(`DELETE FROM ${T('send_log')} WHERE sent_at < $1`, [t - 60000]);
+    await q(`DELETE FROM ${T('scan_log')} WHERE sent_at < $1`, [t - 60000]);
     const deadRooms = await q(`SELECT id FROM ${T('rooms')} WHERE expires_at < $1 OR closed = 1`, [t]);
     for (const r of deadRooms) {
       await q(`DELETE FROM ${T('messages')} WHERE channel_type='room' AND channel_id=$1`, [String(r.id)]);
@@ -559,13 +565,58 @@ function createApp(pool) {
   app.get('/api/qr/mine', (req, res) => {
     res.json({ publicId: req.profile.public_id, payload: `WINNIE:${req.profile.public_id}` });
   });
+  /* コード入力の補正：4桁数字だけ／名無しさん_XXXX／全角数字／前後の空白・記号でも
+     匿名IDの数字部分が一致する相手を探します（2026-12-13「エラー補正」）。
+     表示名に（コード：○○○○）と出すようになったため、その4桁でつながれるようにします。 */
+  function extractFourDigitCode(raw) {
+    const t = String(raw || '').normalize('NFKC').trim();
+    /* 交換コード・招待コード等の英数字コードは対象外（数字4桁だけの形のみ補正） */
+    const named = t.match(/(?:名無しさん[_\- ]?|コード\s*[:：]?\s*)(\d{4})(?!\d)/);
+    if (named) return named[1];
+    const m = t.match(/^[^0-9A-Za-z]*(\d{4})[^0-9A-Za-z]*$/);
+    return m ? m[1] : null;
+  }
+  async function findByFourDigitCode(digits) {
+    const anon = `名無しさん_${digits}`;
+    /* anon_id は一意。るんるん固定ID（runrun_id）が同じ数字の別人がいる場合は候補に入れ、
+       最近活動した人を優先します（活動＝直近の書き込み、無ければ登録の新しい順）。 */
+    const rows = await q(
+      `SELECT * FROM ${T('profiles')} WHERE anon_id = $1 OR runrun_id = $1`, [anon]);
+    if (!rows.length) return null;
+    for (const r of rows) {
+      const m = await one(`SELECT MAX(created_at) AS last_active FROM ${T('messages')} WHERE sender = $1`, [r.device_id]);
+      r.last_active = (m && m.last_active) || 0;
+    }
+    rows.sort((a, b) =>
+      (Number(b.last_active) - Number(a.last_active)) ||
+      ((b.anon_id === anon) - (a.anon_id === anon)) ||
+      (Number(b.created_at) - Number(a.created_at)));
+    return rows[0];
+  }
   app.post('/api/qr/scan', h(async (req, res) => {
+    /* 4桁コードの総当たり対策：読み取り試行は1分間に10回まで（送信制限とは別枠） */
+    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+      return res.status(429).json({ error: '試しすぎです。少し待ってからもう一度お試しください。' });
+    }
     let payload = String((req.body || {}).payload || '').trim();
-    if (payload.startsWith('WINNIE:')) payload = payload.slice('WINNIE:'.length);
-    const target = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [payload]);
-    if (!target) return res.status(404).json({ error: '相手が見つかりません。' });
-    if (target.device_id === req.deviceId) return res.status(400).json({ error: '自分のコードです。' });
+    if (payload.startsWith('WINNIE:')) payload = payload.slice('WINNIE:'.length).trim();
+    let target = payload
+      ? await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [payload])
+      : null;
+    if (!target) {
+      const digits = extractFourDigitCode(payload);
+      if (digits) target = await findByFourDigitCode(digits);
+    }
+    if (!target) return res.status(404).json({ error: '相手が見つかりませんでした。コードを確認してください。' });
+    if (target.device_id === req.deviceId) {
+      return res.status(400).json({ error: '自分のコードです。お相手のコードを入れてください。' });
+    }
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手と交換できません。' });
+    const partner = { publicId: target.public_id, label: target.display_name || target.anon_id };
+    /* preview のときは相手の確認だけ（交換はまだ成立させない）。選択画面を出す前の検証用。 */
+    if ((req.body || {}).preview) {
+      return res.json({ ok: true, preview: true, established: await pairEstablished(req.deviceId, target.device_id), partner });
+    }
     /* コードが一致したらチャット可能（2026-12-13 ユーザー指示。双方向スキャン待ちより優先） */
     await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (scanner, target_public) DO NOTHING`, [req.deviceId, target.public_id, now()]);
@@ -574,7 +625,7 @@ function createApp(pool) {
     res.json({
       ok: true,
       established: await pairEstablished(req.deviceId, target.device_id),
-      partner: { publicId: target.public_id, label: target.display_name || target.anon_id },
+      partner,
     });
   }));
   app.get('/api/pairs', h(async (req, res) => {

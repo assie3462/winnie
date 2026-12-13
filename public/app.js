@@ -302,7 +302,7 @@ $('#cameraBtn').addEventListener('click', (ev) => {
 $('#scanBtn').addEventListener('click', doScan);
 /* 交換コードを読み取ったら、れんれん（グループ）かろんろん（1対1）か選んでもらいます */
 let pendingScan = null; // { payload, result } result は交換処理の結果（選び直しでも使い回します）
-function doScan() {
+async function doScan() {
   const v = $('#scanInput').value.trim();
   if (!v) return;
   if (v.startsWith('WINNIE-ROOM:')) { // りんりんルーム招待はそのまま入室
@@ -312,11 +312,23 @@ function doScan() {
     joinRinrin();
     return;
   }
-  pendingScan = { payload: v, result: null };
-  $('#choiceGroup').classList.add('hidden');
-  $('#scanChoice').classList.remove('hidden');
-  $('#scanMsg').textContent = 'コードを読み取りました。どちらでお話ししますか？';
-  $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  /* 選択画面を出す前に相手がいるか確認します（4桁コード等の補正はサーバー側）。
+     見つからないときは選択画面を出さず、入力し直せる状態に戻します。 */
+  hideScanChoice();
+  $('#scanMsg').textContent = '相手を探しています…';
+  try {
+    const r = await post('/api/qr/scan', { payload: v, preview: true });
+    pendingScan = { payload: v, result: null };
+    $('#choiceGroup').classList.add('hidden');
+    $('#scanChoice').classList.remove('hidden');
+    $('#scanMsg').textContent = `${r.partner.label} さんのコードを読み取りました。どちらでお話ししますか？`;
+    $('#scanChoice').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) {
+    hideScanChoice();
+    $('#scanMsg').textContent = e.message;
+    $('#scanInput').focus();
+    $('#scanInput').select();
+  }
 }
 function hideScanChoice() {
   pendingScan = null;
@@ -350,7 +362,7 @@ $('#choiceRonron').addEventListener('click', async () => {
     $('#scanMsg').textContent = `${partner.label} さんと交換が成立しました。`;
     showView('ronron');
     createChat($('#ronronChat'), 'pair', partner.publicId, partner.label + ' さん');
-  } catch (e) { $('#scanMsg').textContent = e.message; }
+  } catch (e) { hideScanChoice(); $('#scanMsg').textContent = e.message; }
 });
 $('#choiceRenren').addEventListener('click', async () => {
   try {
@@ -372,7 +384,7 @@ $('#choiceRenren').addEventListener('click', async () => {
       list.appendChild(btn);
     });
     $('#choiceGroup').classList.remove('hidden');
-  } catch (e) { $('#scanMsg').textContent = e.message; }
+  } catch (e) { hideScanChoice(); $('#scanMsg').textContent = e.message; }
 });
 async function inviteToGroup(groupId, groupName) {
   if (!pendingScan || !pendingScan.result) return;
