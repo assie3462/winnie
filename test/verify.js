@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab74');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab75');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -613,7 +613,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v74'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v75'));
   const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const styleSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
   check('画面: ホーム画面追加の案内はAndroidの前でPC版だけ改行',
@@ -636,6 +636,13 @@ async function main() {
     && indexSrc.includes('<li>会員登録はいらないよ。</li>')
     && indexSrc.includes('<li>メール認証もいらないよ。</li>')
     && indexSrc.includes('<li>ログイン認証の必要なﾙｰﾑがあるよ。</li>'));
+  check('画面: AIO・LLMO・AEO（llms.txt・FAQ構造化データ・AIクローラー許可）',
+    indexSrc.includes('"@type":"FAQPage"')
+    && indexSrc.includes('Winnie.（ウィニー）とは何ですか？')
+    && indexSrc.includes('rel="alternate" type="text/plain" title="llms.txt" href="llms.txt"')
+    && require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'llms.txt'), 'utf8').includes('# Winnie.（ウィニー）')
+    && require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'robots.txt'), 'utf8').includes('User-agent: GPTBot')
+    && require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'robots.txt'), 'utf8').includes('User-agent: ClaudeBot'));
   check('画面: ヘッダーに【通知あり】（♡と閉じるの間・通知がある時だけ・タップで開く）',
     indexSrc.indexOf('class="logo"') < indexSrc.indexOf('id="noticeBadge"')
     && indexSrc.indexOf('id="noticeBadge"') < indexSrc.indexOf('id="closeBtn"')

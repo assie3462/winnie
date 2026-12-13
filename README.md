@@ -3,6 +3,7 @@
 Winnie.（ウィニー）は、やさしいひとことを届ける登録不要の匿名メッセージアプリです。QRコードや4桁コードで、1対1・グループでお話しできます。本家版を無料で公開するための構成です。
 
 - 公開中：https://winnie-r8ug.onrender.com/（Render無料＋Neon DB、branch `render-neon` から自動デプロイ）
+- SEO・AIO・LLMO・AEO対策：タイトル／説明／canonical／OGP／Twitterカード／FAQ構造化データ／robots.txt（AIクローラー許可）／sitemap.xml／llms.txt
 - 見た目：黒板背景（深緑の板面＋木枠、チョーク文字、緑 #07B123）。スマホ・PC両対応、枠内スクロール
 - 機能：6ルーム（りんりん／れんれん／るんるん／らんらん／ろんろん／名無しさん）、QRカメラ読み取り、コード一致でチャット、るんるんは全ルームの利用履歴を元に相手を探す
 - 音声チャット：掲示板（名無しさん）以外のすべてのルームで使えます。音声ボタンは入力欄の「送る」の左にあり、別画面には切り替わりません。話し終わると自動で届き、相手も音声中なら自動で再生されます
@@ -39,7 +40,7 @@ Winnie.（ウィニー）は、やさしいひとことを届ける登録不要�
 
 ```bash
 npm install
-npm test   # pg-mem（Postgres互換のメモリ内DB）で184項目を検証
+npm test   # pg-mem（Postgres互換のメモリ内DB）で185項目を検証
 DATABASE_URL=postgresql://... ADMIN_PASSWORD=... npm start
 ```
 
