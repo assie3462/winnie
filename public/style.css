@@ -140,6 +140,9 @@ main {
 /* PC版だけの改行（スマホ版では改行しない） */
 .pc-br { display: none; }
 @media (min-width: 700px) { .pc-br { display: inline; } }
+/* スマホ版だけの改行（PC版では改行しない） */
+.mobile-br { display: none; }
+@media (max-width: 699px) { .mobile-br { display: inline; } }
 @media (max-width: 699px) {
   .mobile-only { display: block; }
   .pc-only { display: none; }

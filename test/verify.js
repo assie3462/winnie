@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab66');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab67');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -613,14 +613,17 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v66'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v67'));
   const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const styleSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
   check('画面: ホーム画面追加の案内はAndroidの前でPC版だけ改行',
     indexSrc.includes('ホーム画面に追加した『Winnie.』から開いて')
     && indexSrc.includes('選んでね。<br class="pc-br">Androidの人は、')
     && styleSrc.includes('.pc-br { display: none; }')
-    && styleSrc.includes('@media (min-width: 700px) { .pc-br { display: inline; } }'));
+    && styleSrc.includes('@media (min-width: 700px) { .pc-br { display: inline; } }')
+    && indexSrc.includes('相手に読み取ってもらうと、<br class="mobile-br">お話しできるようになるよ。')
+    && styleSrc.includes('.mobile-br { display: none; }')
+    && styleSrc.includes('@media (max-width: 699px) { .mobile-br { display: inline; } }'));
   check('画面: ヘッダーに【通知あり】（♡と閉じるの間・通知がある時だけ・タップで開く）',
     indexSrc.indexOf('class="logo"') < indexSrc.indexOf('id="noticeBadge"')
     && indexSrc.indexOf('id="noticeBadge"') < indexSrc.indexOf('id="closeBtn"')
