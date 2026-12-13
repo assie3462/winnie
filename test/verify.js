@@ -363,6 +363,44 @@ async function main() {
   check('戻ってきたら今待っている人とつながる', r.json.status === 'matched');
   await call(V, 'POST', '/api/runrun/end', {});
 
+  console.log('[受け取り側の自動切替：ろんろん／れんれん]');
+  const I = { deviceId: 'device-iiii-0010', token: null };
+  const J = { deviceId: 'device-jjjj-0011', token: null };
+  const K = { deviceId: 'device-kkkk-0012', token: null };
+  await call(I, 'POST', '/api/profile', {});
+  await call(J, 'POST', '/api/profile', {});
+  await call(K, 'POST', '/api/profile', {});
+  const iPub = (await call(I, 'GET', '/api/qr/mine')).json.publicId;
+  const jPub = (await call(J, 'GET', '/api/qr/mine')).json.publicId;
+  const kPub = (await call(K, 'GET', '/api/qr/mine')).json.publicId;
+  r = await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${jPub}`, choice: 'ronron' });
+  check('ろんろん選択で成立', r.status === 200 && r.json.established === true);
+  r = await call(J, 'GET', '/api/events?since=0');
+  check('受け取り側へ「ろんろん」と分かるお知らせ（自動切替用）',
+    r.json.events.some((e) => e.type === 'exchange' && e.refName === 'ronron' && e.actorPublic === iPub));
+  const ronronCount = r.json.events.filter((e) => e.type === 'exchange' && e.refName === 'ronron').length;
+  await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${jPub}`, choice: 'ronron' });
+  r = await call(J, 'GET', '/api/events?since=0');
+  check('成立済みでもろんろん選択のたび知らせる（すぐ開ける）',
+    r.json.events.filter((e) => e.type === 'exchange' && e.refName === 'ronron').length === ronronCount + 1);
+  r = await call(I, 'POST', '/api/qr/scan', { payload: `WINNIE:${kPub}`, choice: 'renren' });
+  check('れんれん選択でも成立', r.status === 200 && r.json.established === true);
+  r = await call(K, 'GET', '/api/events?since=0');
+  check('れんれん選択ではろんろん用のお知らせを出さない',
+    !r.json.events.some((e) => e.type === 'exchange'));
+  r = await call(I, 'POST', '/api/groups/create', { name: '自動切替グループ' });
+  const gid2 = r.json.groupId;
+  r = await call(I, 'POST', '/api/groups/invite', { groupId: gid2, publicId: kPub });
+  check('れんれんへ招待OK', r.status === 200);
+  r = await call(K, 'GET', '/api/events?since=0');
+  check('招待された側へグループのお知らせ（自動切替用）',
+    r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)));
+  const inviteCount = r.json.events.filter((e) => e.type === 'group_invite').length;
+  await call(I, 'POST', '/api/groups/invite', { groupId: gid2, publicId: kPub });
+  r = await call(K, 'GET', '/api/events?since=0');
+  check('既にメンバーでも招待のたび知らせる（すぐ開ける）',
+    r.json.events.filter((e) => e.type === 'group_invite').length === inviteCount + 1);
+
   console.log('[管理画面]');
   async function adminLogin(pw) {
     const r = await fetch(base + '/admin/login', {

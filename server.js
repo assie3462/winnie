@@ -796,8 +796,17 @@ function createApp(pool) {
              ON CONFLICT (scanner, target_public) DO NOTHING`, [req.deviceId, target.public_id, now()]);
     await q(`INSERT INTO ${T('qr_scans')} (scanner, target_public, created_at) VALUES ($1,$2,$3)
              ON CONFLICT (scanner, target_public) DO NOTHING`, [target.device_id, req.profile.public_id, now()]);
-    /* コードを見せていた側の画面が変わるよう、成立した時だけお知らせする */
-    if (!wasEstablished) await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, null);
+    /* 受け取った側の画面をすぐチャットに切り替えるため、選んだルームも知らせる
+       （2026-12-13 ユーザー指示「受け取った側の画面が直ぐにチャットにならない」）。
+       ろんろん選択＝そのまま1対1チャット開始。れんれん選択＝招待した時に
+       group_invite で知らせるので、ここでは知らせない（間違ってろんろんを開かない）。
+       選択が無い旧来の読み取りは、成立した時だけ従来どおり知らせる。 */
+    const choice = String((req.body || {}).choice || '');
+    if (choice === 'ronron') {
+      await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, 'ronron');
+    } else if (choice !== 'renren' && !wasEstablished) {
+      await notify(target.device_id, 'exchange', req.profile, req.profile.public_id, null);
+    }
     res.json({
       ok: true,
       established: await pairEstablished(req.deviceId, target.device_id),
@@ -893,13 +902,12 @@ function createApp(pool) {
       return res.status(403).json({ error: 'コードが一致した方だけを招待できます。' });
     }
     if (await mutuallyBlocked(req.deviceId, target.device_id)) return res.status(403).json({ error: 'お相手を招待できません。' });
-    const alreadyMember = await one(`SELECT 1 AS x FROM ${T('group_members')} WHERE group_id = $1 AND device_id = $2`, [gid, target.device_id]);
     await q(`INSERT INTO ${T('group_members')} (group_id, device_id) VALUES ($1,$2)
              ON CONFLICT (group_id, device_id) DO NOTHING`, [gid, target.device_id]);
-    if (!alreadyMember) {
-      const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [gid]);
-      await notify(target.device_id, 'group_invite', req.profile, gid, g ? g.name : null);
-    }
+    /* 招待は意図した操作なので、既にメンバーでも知らせる。
+       受け取った側はそのままグループのチャット画面へ切り替わる。 */
+    const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [gid]);
+    await notify(target.device_id, 'group_invite', req.profile, gid, g ? g.name : null);
     res.json({ ok: true });
   }));
   app.get('/api/groups/mine', h(async (req, res) => {

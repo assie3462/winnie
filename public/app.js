@@ -400,10 +400,13 @@ $('#choiceCancel').addEventListener('click', () => {
   $('#scanInput').value = '';
   $('#scanMsg').textContent = '';
 });
-async function runExchange() {
+async function runExchange(choice) {
   if (!pendingScan) return null;
-  if (!pendingScan.result) {
-    pendingScan.result = await post('/api/qr/scan', { payload: pendingScan.payload });
+  /* 選んだルーム（ろんろん／れんれん）もサーバーへ伝え、受け取った側の画面を
+     そのチャットへすぐ切り替えてもらう。選び直したら伝え直す。 */
+  if (!pendingScan.result || pendingScan.choice !== choice) {
+    pendingScan.result = await post('/api/qr/scan', { payload: pendingScan.payload, choice });
+    pendingScan.choice = choice;
     loadBlocks();
   }
   return pendingScan.result;
@@ -413,7 +416,7 @@ function exchangeWaitMsg(r) {
 }
 $('#choiceRonron').addEventListener('click', async () => {
   try {
-    const r = await runExchange();
+    const r = await runExchange('ronron');
     if (!r) return;
     if (!r.established) { exchangeWaitMsg(r); return; }
     const partner = r.partner;
@@ -426,7 +429,7 @@ $('#choiceRonron').addEventListener('click', async () => {
 });
 $('#choiceRenren').addEventListener('click', async () => {
   try {
-    const r = await runExchange();
+    const r = await runExchange('renren');
     if (!r) return;
     if (!r.established) { exchangeWaitMsg(r); return; }
     $('#scanMsg').textContent = `${r.partner.label} さんと交換が成立しました。招待するグループを選んでください。`;
@@ -1155,8 +1158,45 @@ function browserNotify(ev, text) {
   }
 }
 function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
+/* ---------- 受け取った側をすぐチャット画面へ ----------
+ * 相手がろんろん／れんれんを選んだら、ボタン待ちにせずそのチャットを開きます。
+ * ただし入力途中・別のチャットを開いている時は邪魔をせず、お知らせバーで知らせます。
+ * 画面が見えていない時は通知だけ出し、戻ってきた時に開きます。
+ * 通知オフでも画面の切り替え自体は行います。 */
+let pendingAutoOpen = null;
+function autoOpenTarget(ev) {
+  if (ev.type === 'exchange' && ev.refName === 'ronron') return 'pair:' + ev.actorPublic;
+  if (ev.type === 'group_invite' || ev.type === 'group_join') return 'group:' + ev.refId;
+  return null;
+}
+const VIEW_CHAT_BOX = { rinrin: '#rinrinChat', renren: '#renrenChat', runrun: '#runrunChat', ranran: '#ranranChat', ronron: '#ronronChat', board: '#threadView' };
+function autoOpenBusy(targetKey) {
+  /* 「閉じる」の画像表示中は切り替えない（終わったらトップへ戻る流れを邪魔しない） */
+  if (!$('#endSplash').classList.contains('hidden')) return true;
+  /* 入力途中（文字が入っている入力欄に触れている）は切り替えない */
+  const ae = document.activeElement;
+  if (ae && ae.matches('input, textarea') && ae.value && ae.value.trim()) return true;
+  /* 別のチャットを開いて見ている時も切り替えない（同じチャットならそのまま） */
+  const boxSel = VIEW_CHAT_BOX[activeView];
+  if (boxSel && $(boxSel).querySelector('.chat')) {
+    const openKey = Object.keys(chats).find((k) => chats[k].container === $(boxSel));
+    if (openKey && openKey !== targetKey) return true;
+  }
+  return false;
+}
+function tryAutoOpen(ev) {
+  const targetKey = autoOpenTarget(ev);
+  if (!targetKey) return false;
+  if (document.hidden) { pendingAutoOpen = ev; return true; }
+  if (autoOpenBusy(targetKey)) return false;
+  pendingAutoOpen = null;
+  openFromNotice(ev);
+  return true;
+}
 function showNotice(ev) {
   const text = noticeText(ev);
+  /* ろんろん／れんれんは、まず自動でチャット画面へ（通知オフでも切り替える） */
+  const autoOpened = tryAutoOpen(ev);
   if (!notifyEnabled()) {
     /* 通知オフ：バーもブラウザ通知も出さない。一覧の更新（画面の変化）は続ける */
     if (activeView === 'ronron') loadPairs();
@@ -1165,6 +1205,12 @@ function showNotice(ev) {
     return;
   }
   browserNotify(ev, text);
+  if (autoOpened && !document.hidden) {
+    /* チャットへ切り替わったのでバーは出さない。一覧だけ新しくする */
+    if (activeView === 'ronron') loadPairs();
+    if (activeView === 'renren') loadGroups();
+    return;
+  }
   /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
   if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
   const wrap = $('#notices');
@@ -1256,8 +1302,18 @@ async function startEventPolling(baseline) {
     } catch { lastEventId = null; }
   }
   pollEvents();
-  setInterval(pollEvents, 3000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollEvents(); });
+  /* 表示中は1.5秒ごとに確認し、受け取った側がすぐチャットへ切り替わるようにする */
+  setInterval(pollEvents, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    pollEvents();
+    /* 見えていない間に届いたろんろん／れんれんは、戻ってきたらすぐ開く */
+    if (pendingAutoOpen && !autoOpenBusy(autoOpenTarget(pendingAutoOpen))) {
+      const ev = pendingAutoOpen;
+      pendingAutoOpen = null;
+      openFromNotice(ev);
+    }
+  });
   window.addEventListener('focus', pollEvents);
 }
 /* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
