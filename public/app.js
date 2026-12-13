@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 51; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 52; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -590,6 +590,35 @@ $('#warnCancel').addEventListener('click', () => {
   pendingSend = null;
 });
 
+/* ---------- 「お話しする」ボタン ----------
+ * 押すと相手に通知が届き、相手が通知をタップするとそのチャットがすぐ開きます。
+ * 一覧から押した時は、自分のチャットもそのまま開きます（onOpen）。
+ * 連打防止のため、知らせた後は30秒ほど押せなくします（サーバー側でも制限）。 */
+function talkButton(type, id, onOpen) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn small talk-btn';
+  btn.textContent = 'お話しする';
+  btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '知らせています…';
+    try {
+      await post('/api/talk', { type, id: String(id) });
+      btn.textContent = '知らせました';
+      if (onOpen) onOpen();
+      setTimeout(() => { btn.disabled = false; btn.textContent = 'お話しする'; }, 30000);
+    } catch (e) {
+      /* 少し前に知らせた場合（429）も、自分のチャットは開けるようにする */
+      if (e.status === 429 && onOpen) onOpen();
+      alert(e.message);
+      btn.disabled = false;
+      btn.textContent = 'お話しする';
+    }
+  });
+  return btn;
+}
+
 /* ---------- チャット共通 ---------- */
 function createChat(container, type, id, title) {
   const key = type + ':' + id;
@@ -601,8 +630,9 @@ function createChat(container, type, id, title) {
   const box = document.createElement('div');
   box.className = 'chat';
   const voiceOk = ['room', 'group', 'match', 'pair', 'ranran'].includes(type); // 掲示板以外すべて
+  const talkOk = ['room', 'group', 'match', 'pair'].includes(type); // 相手がいる場所だけ（掲示板・らんらん除く）
   box.innerHTML = `
-    <div class="chat-title"></div>
+    <div class="chat-head"><div class="chat-title"></div></div>
     <div class="messages"></div>
     <form class="chat-form">
       <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
@@ -616,6 +646,7 @@ function createChat(container, type, id, title) {
     </div>` : ''}`;
   let voicePanel = null;
   box.querySelector('.chat-title').textContent = title;
+  if (talkOk) box.querySelector('.chat-head').appendChild(talkButton(type, id));
   container.appendChild(box);
   if (voiceOk) voicePanel = setupVoicePanel(box, type, id, {
     refresh: () => refresh(),
@@ -1122,6 +1153,7 @@ async function loadRinrinMine() {
       const d = document.createElement('div');
       d.className = 'room-item';
       d.innerHTML = `<span class="t">コード：${room.code}</span> `;
+      d.appendChild(talkButton('room', room.roomId, () => openRinrin(room.roomId, room.code)));
       const btn = document.createElement('button');
       btn.className = 'btn ghost small';
       btn.textContent = '開く';
@@ -1175,10 +1207,12 @@ async function loadGroups() {
       }
       const row = document.createElement('div');
       row.className = 'row wrap';
+      const openGroup = () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name);
+      row.appendChild(talkButton('group', gr.groupId, openGroup));
       const open = document.createElement('button');
       open.className = 'btn ghost small';
       open.textContent = '開く';
-      open.addEventListener('click', () => createChat($('#renrenChat'), 'group', String(gr.groupId), gr.name));
+      open.addEventListener('click', openGroup);
       row.appendChild(open);
       const leave = document.createElement('button');
       leave.className = 'btn ghost small';
@@ -1365,11 +1399,15 @@ async function loadPairs() {
       d.className = 'pair-item row wrap';
       const name = document.createElement('span');
       name.textContent = p.label;
+      const open = () => createChat($('#ronronChat'), 'pair', p.publicId, p.label + ' さん');
+      /* 「お話しする」で相手に通知が行き、自分のチャットも開きます */
+      d.appendChild(name);
+      d.appendChild(talkButton('pair', p.publicId, open));
       const btn = document.createElement('button');
       btn.className = 'btn ghost small';
-      btn.textContent = 'お話しする';
-      btn.addEventListener('click', () => createChat($('#ronronChat'), 'pair', p.publicId, p.label + ' さん'));
-      d.appendChild(name); d.appendChild(btn);
+      btn.textContent = '開く';
+      btn.addEventListener('click', open);
+      d.appendChild(btn);
       wrap.appendChild(d);
     });
   } catch {}
@@ -1461,6 +1499,9 @@ function noticeText(ev) {
     case 'group_join': return `${who}が「${ev.refName || 'グループ'}」に入りました。`;
     case 'rinrin_join': return `${who}がりんりんルームに入りました。`;
     case 'message': return `${who}から新しいメッセージが届きました。`;
+    case 'talk': return ev.refName && String(ev.refId || '').startsWith('group:')
+      ? `${who}が「${ev.refName}」でお話ししたいそうです。タップするとチャットが開きます。`
+      : `${who}がお話ししたいそうです。タップするとチャットが開きます。`;
     default: return '新しいお知らせがあります。';
   }
 }
@@ -1477,7 +1518,8 @@ function openFromNotice(ev) {
     showView('rinrin');
     openRinrin(Number(ev.refId), ev.refName || '');
     loadRinrinMine();
-  } else if (ev.type === 'message') {
+  } else if (ev.type === 'message' || ev.type === 'talk') {
+    /* 「お話しする」通知も、タップしたらすぐにそのチャットルームを開く */
     const [kind, id] = String(ev.refId || '').split(/:(.+)/);
     if (kind === 'room') { showView('rinrin'); openRinrin(Number(id), ev.refName || ''); }
     else if (kind === 'group') { showView('renren'); createChat($('#renrenChat'), 'group', id, ev.refName || 'グループ'); }
@@ -1496,7 +1538,12 @@ function openFromNotice(ev) {
 function browserNotify(ev, text) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (!document.hidden) return; // 見えている時は上部バーで足ります
-  const opts = { body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=29' };
+  /* タップしたらすぐそのチャットが開くよう、開く場所を通知に持たせます */
+  const slim = { type: ev.type, refId: ev.refId, refName: ev.refName, actorPublic: ev.actorPublic, actorLabel: ev.actorLabel };
+  const opts = {
+    body: text, tag: `winnie-${ev.type}-${ev.refId || ev.actorPublic}`, icon: 'icons/icon-192.webp?v=29',
+    data: { ev: slim, url: './#notice=' + encodeURIComponent(JSON.stringify(slim)) },
+  };
   const reg = window.__winnieSwRegistration;
   if (reg && reg.showNotification) {
     reg.showNotification('Winnie.', opts).catch(() => {});
@@ -1508,6 +1555,25 @@ function browserNotify(ev, text) {
   }
 }
 function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
+/* ブラウザ通知をタップした時（Service Worker経由）も、すぐそのチャットを開く */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'winnie-open-notice' && e.data.ev) {
+      prepareAutoOpenSurface();
+      openFromNotice(e.data.ev);
+    }
+  });
+}
+/* 通知タップで新しく開かれた時（#notice=…）は、起動後にそのチャットを開く */
+function openNoticeFromHash() {
+  const m = String(location.hash || '').match(/^#notice=(.+)$/);
+  if (!m) return;
+  try {
+    const ev = JSON.parse(decodeURIComponent(m[1]));
+    history.replaceState(null, '', location.pathname + location.search);
+    if (ev && ev.type) { prepareAutoOpenSurface(); openFromNotice(ev); }
+  } catch {}
+}
 /* ---------- 受け取った側をすぐチャット画面へ ----------
  * 相手がろんろん／れんれんを選んだら、ボタン待ちにせずそのチャットを開きます。
  * 入力途中・別のチャット表示中・他ルーム表示中でも切り替えます
@@ -1606,6 +1672,20 @@ function showNotice(ev) {
   }
   /* 開いているチャットへの新着は、その場で見えるのでバーは出さない */
   if (ev.type === 'message' && !document.hidden && chats[ev.refId]) return;
+  /* 「お話しする」通知は自動では切り替えず、タップで開く（ユーザーの希望どおり）。
+     すでにそのチャットを開いている時は、短いお知らせだけ出して自動で消す。 */
+  if (ev.type === 'talk' && !document.hidden && chats[ev.refId]) {
+    const wrap1 = $('#notices');
+    const box1 = document.createElement('div');
+    box1.className = 'notice';
+    const t1 = document.createElement('div');
+    t1.className = 'notice-text';
+    t1.textContent = `${ev.actorLabel} さんがお話ししたいそうです。`;
+    box1.appendChild(t1);
+    wrap1.appendChild(box1);
+    setTimeout(() => box1.remove(), 6000);
+    return;
+  }
   const wrap = $('#notices');
   while (wrap.children.length >= 3) wrap.firstChild.remove();
   const box = document.createElement('div');
@@ -1620,7 +1700,7 @@ function showNotice(ev) {
     const b = document.createElement('button');
     b.className = 'btn small' + (ghost ? ' ghost' : '');
     b.textContent = label;
-    b.addEventListener('click', () => { box.remove(); fn(); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); box.remove(); fn(); });
     row.appendChild(b);
   };
   if (ev.type === 'exchange') {
@@ -1628,10 +1708,17 @@ function showNotice(ev) {
     addBtn('れんれんルームへ', () => showView('renren'), true);
   } else if (ev.type === 'group_invite' || ev.type === 'group_join') {
     addBtn('グループを開く', () => openFromNotice(ev));
+  } else if (ev.type === 'talk') {
+    addBtn('チャットを開く', () => openFromNotice(ev));
   } else if (ev.type === 'rinrin_join' || ev.type === 'message') {
     addBtn('開く', () => openFromNotice(ev));
   }
   addBtn('閉じる', () => {}, true);
+  /* バー自体をタップしても、すぐにチャットが開きます */
+  if (ev.type === 'talk' || ev.type === 'message' || ev.type === 'group_invite' || ev.type === 'group_join' || ev.type === 'rinrin_join') {
+    box.classList.add('tappable');
+    box.addEventListener('click', () => { box.remove(); openFromNotice(ev); });
+  }
   box.appendChild(row);
   wrap.appendChild(box);
   /* 一覧が古いままにならないよう、開いている画面だけ更新する */
@@ -1806,4 +1893,5 @@ $('#aboutClose').addEventListener('click', () => {
   }
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
   markReady();
+  openNoticeFromHash();
 })();

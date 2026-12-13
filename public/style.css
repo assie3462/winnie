@@ -246,6 +246,10 @@ select.input {
   padding: 14px; margin: 12px 0; box-shadow: var(--shadow);
 }
 .chat-title { font-weight: 800; color: var(--green-deep); margin-bottom: 8px; overflow-wrap: anywhere; }
+.chat-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.chat-head .chat-title { flex: 1 1 auto; min-width: 0; }
+.chat-head .talk-btn { flex: none; }
+.talk-btn:disabled { opacity: 0.65; }
 .messages { min-height: 200px; min-height: min(32dvh, 280px); max-height: 52vh; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
 .msg {
   max-width: 85%; padding: 9px 14px; align-self: flex-start;
@@ -425,6 +429,7 @@ img, video { max-width: 100%; }
   background: rgba(24, 44, 34, 0.97); border: 2px solid var(--mint-strong);
   border-radius: 22px; padding: 12px 14px; box-shadow: var(--shadow-lg);
 }
+.notice.tappable { cursor: pointer; }
 .notice-text { font-weight: 800; color: var(--green-deep); overflow-wrap: anywhere; }
 .notice .row { margin: 8px 0 0; }
 

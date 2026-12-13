@@ -363,7 +363,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab51' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab52' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -705,6 +705,63 @@ function createApp(pool) {
     }
     res.set('Cache-Control', 'private, no-store');
     res.type(row.audio_mime || 'audio/webm').send(Buffer.from(row.audio_data));
+  }));
+  /* ---------- 「お話しする」通知 ----------
+   * 相手一覧・グループ・ルーム・チャット画面の「お話しする」を押すと、
+   * 相手（グループ・ルームは他のメンバー全員）に通知が届きます。
+   * 相手が通知をタップすると、そのチャットルームがすぐ開きます（画面側）。
+   * 掲示板（thread）とらんらん（相手が特定できない）は対象外。
+   * ブロック関係の相手には送れず、同じ場所への連打は30秒に1回まで。 */
+  app.post('/api/talk', h(async (req, res) => {
+    const type = String((req.body || {}).type || ''), id = String((req.body || {}).id || '');
+    if (!['pair', 'group', 'room', 'match'].includes(type)) {
+      return res.status(400).json({ error: type === 'thread'
+        ? '掲示板では「お話しする」は使えません。' : '種類がちがいます。' });
+    }
+    const acc = await channelAccess(req.deviceId, type, id);
+    if (!acc.ok) return res.status(403).json({ error: acc.error });
+    let recipients = [], refId = null, refName = null;
+    if (type === 'pair') {
+      const other = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [id]);
+      if (!other) return res.status(404).json({ error: 'お相手が見つかりません。' });
+      recipients = [other.device_id];
+      refId = `pair:${req.profile.public_id}`;
+    } else if (type === 'group') {
+      const g = await one(`SELECT * FROM ${T('groups_tbl')} WHERE id = $1`, [Number(id) || 0]);
+      const mems = await q(`SELECT device_id FROM ${T('group_members')} WHERE group_id = $1`, [Number(id) || 0]);
+      recipients = mems.map((m) => m.device_id);
+      refId = `group:${id}`; refName = g ? g.name : null;
+    } else if (type === 'room') {
+      const room = await one(`SELECT * FROM ${T('rooms')} WHERE id = $1`, [Number(id) || 0]);
+      const mems = await q(`SELECT device_id FROM ${T('room_members')} WHERE room_id = $1`, [Number(id) || 0]);
+      recipients = mems.map((m) => m.device_id);
+      refId = `room:${id}`; refName = room ? room.code : null;
+    } else if (type === 'match') {
+      const m = await one(`SELECT * FROM ${T('matches')} WHERE id = $1 AND active = 1`, [Number(id) || 0]);
+      if (!m) return res.status(403).json({ error: 'お相手が見つかりません。' });
+      recipients = [m.device_a === req.deviceId ? m.device_b : m.device_a];
+      refId = `match:${id}`;
+    }
+    recipients = [...new Set(recipients)].filter((d) => d && d !== req.deviceId);
+    if (!recipients.length) {
+      return res.status(400).json({ error: 'お相手がまだいません。入ってきたら知らせられます。' });
+    }
+    /* ブロック関係の相手には知らせない（全員ブロック関係なら送れないと伝える） */
+    const reachable = [];
+    for (const d of recipients) {
+      if (!(await mutuallyBlocked(req.deviceId, d))) reachable.push(d);
+    }
+    if (!reachable.length) return res.status(403).json({ error: 'お相手とお話しできません。' });
+    /* 連打防止：同じ場所へは30秒に1回まで */
+    const recent = await one(
+      `SELECT 1 AS x FROM ${T('events')} WHERE type = 'talk' AND actor_device = $1
+         AND ref_id = $2 AND created_at > $3`,
+      [req.deviceId, refId, now() - 30000]);
+    if (recent) {
+      return res.status(429).json({ error: '少し前に知らせました。少し待ってから、もう一度押してください。' });
+    }
+    for (const d of reachable) await notify(d, 'talk', req.profile, refId, refName);
+    res.json({ ok: true, notified: reachable.length });
   }));
   app.post('/api/messages/delete', h(async (req, res) => {
     const id = Number((req.body || {}).messageId);

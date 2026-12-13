@@ -3,10 +3,10 @@
  * HTMLは最新を優先しつつ、遅い回線では一定時間でキャッシュ表示に切り替えます。
  * チャットの内容（/api/）はキャッシュしません（QR・アイコン画像は除く）。
  */
-const CACHE = 'winnie-shell-v51';
+const CACHE = 'winnie-shell-v52';
 const SHELL = [
-  './style.css?v=20261213-tab51',
-  './app.js?v=20261213-tab51',
+  './style.css?v=20261213-tab52',
+  './app.js?v=20261213-tab52',
   './manifest.json',
   './splash-828.webp?v=29',
   './icons/icon-192.webp?v=29',
@@ -30,6 +30,24 @@ self.addEventListener('activate', (e) => {
     await self.clients.claim();
     // 強制再読み込みはしません（開いた直後に読み直し＋起動画像で遅く見えるため）。
     // HTMLは最新優先なので、新版は次回表示から自然に切り替わります。
+  })());
+});
+
+/* ブラウザ通知をタップしたら、開いている画面を前に出してそのチャットを開く。
+   画面が無ければ、開く場所付きで新しく開く。 */
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const data = e.notification.data || {};
+  e.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
+      if ('focus' in client) {
+        await client.focus();
+        client.postMessage({ type: 'winnie-open-notice', ev: data.ev || null });
+        return;
+      }
+    }
+    await self.clients.openWindow(data.url || './');
   })());
 });
 

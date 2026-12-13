@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab51');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab52');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -450,7 +450,7 @@ async function main() {
   check('画面: 切り替えた画面が見えているか確かめる',
     appSrc.includes('autoOpenVisible'));
   check('画面: 画面の版がサーバーと一致（旧キャッシュ誤検知なし）',
-    appSrc.includes('const APP_TAB = 51;'));
+    appSrc.includes('const APP_TAB = 52;'));
   check('画面: 入力途中・別チャット中でも止める条件が無い',
     !appSrc.includes('autoOpenBusy'));
   check('画面: 失敗したら次の確認で開き直す（pending再試行）',
@@ -551,6 +551,67 @@ async function main() {
     && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送る'));
   check('画面: 送れなかった理由と再送ボタン',
     appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
+
+  console.log('[「お話しする」通知]');
+  const T1 = { deviceId: 'device-talk-001', token: null };
+  const T2 = { deviceId: 'device-talk-002', token: null };
+  const T3 = { deviceId: 'device-talk-003', token: null };
+  r = await call(T1, 'POST', '/api/profile', {}); const t1Pub = r.json.publicId;
+  r = await call(T2, 'POST', '/api/profile', {}); const t2Pub = r.json.publicId;
+  r = await call(T3, 'POST', '/api/profile', {}); const t3Pub = r.json.publicId;
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: コード未一致の相手には403', r.status === 403);
+  await call(T1, 'POST', '/api/qr/scan', { payload: `WINNIE:${t2Pub}`, choice: 'ronron' });
+  await call(T1, 'POST', '/api/qr/scan', { payload: `WINNIE:${t3Pub}`, choice: 'ronron' });
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: 交換済み相手へ通知OK', r.status === 200 && r.json.notified === 1, JSON.stringify(r.json));
+  r = await call(T2, 'GET', '/api/events?since=0');
+  check('お話しする: 相手にtalk通知（タップで開く場所付き）',
+    r.json.events.some((e) => e.type === 'talk' && e.refId === `pair:${t1Pub}` && e.actorPublic === t1Pub));
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: 連打は30秒制限で429', r.status === 429);
+  r = await call(T1, 'POST', '/api/groups/create', { name: 'お話しグループ' });
+  const tGid = r.json.groupId;
+  await call(T1, 'POST', '/api/groups/invite', { groupId: tGid, publicId: t2Pub });
+  await call(T1, 'POST', '/api/groups/invite', { groupId: tGid, publicId: t3Pub });
+  r = await call(T1, 'POST', '/api/talk', { type: 'group', id: String(tGid) });
+  check('お話しする: グループの他メンバー全員へ通知', r.status === 200 && r.json.notified === 2, JSON.stringify(r.json));
+  r = await call(T3, 'GET', '/api/events?since=0');
+  check('お話しする: グループ通知にグループ名と開く場所',
+    r.json.events.some((e) => e.type === 'talk' && e.refId === `group:${tGid}` && e.refName === 'お話しグループ'));
+  r = await call(C, 'POST', '/api/talk', { type: 'group', id: String(tGid) });
+  check('お話しする: 部外者はグループへ通知できない403', r.status === 403);
+  r = await call(T1, 'POST', '/api/rinrin/create', {});
+  const tRoom = r.json.roomId, tCode = r.json.code;
+  r = await call(T1, 'POST', '/api/talk', { type: 'room', id: String(tRoom) });
+  check('お話しする: 相手がまだいないルームは400案内', r.status === 400);
+  await call(T2, 'POST', '/api/rinrin/join', { code: tCode });
+  r = await call(T1, 'POST', '/api/talk', { type: 'room', id: String(tRoom) });
+  check('お話しする: りんりんの相手へ通知OK', r.status === 200 && r.json.notified === 1);
+  r = await call(T2, 'GET', '/api/events?since=0');
+  check('お話しする: りんりん通知に開く場所',
+    r.json.events.some((e) => e.type === 'talk' && e.refId === `room:${tRoom}`));
+  r = await call(T1, 'POST', '/api/board/threads', { category: '雑談', title: 'お話しテスト掲示板' });
+  const tThread = r.json.threadId || r.json.id;
+  r = await call(T1, 'POST', '/api/talk', { type: 'thread', id: String(tThread) });
+  check('お話しする: 掲示板は対象外400', r.status === 400);
+  r = await call(T1, 'POST', '/api/talk', { type: 'ranran', id: 'main' });
+  check('お話しする: らんらんは対象外400', r.status === 400);
+  await call(T2, 'POST', '/api/block', { publicId: t1Pub });
+  r = await call(T1, 'POST', '/api/talk', { type: 'pair', id: t2Pub });
+  check('お話しする: ブロック相手には送れない403', r.status === 403);
+  check('画面: お話しするボタン（一覧・チャット見出し、掲示板/らんらん除く）',
+    appSrc.includes('function talkButton') && appSrc.includes("post('/api/talk'")
+    && appSrc.includes("'room', 'group', 'match', 'pair'")
+    && appSrc.includes("talkButton('pair'") && appSrc.includes("talkButton('group'")
+    && appSrc.includes("talkButton('room'"));
+  check('画面: 通知タップですぐチャットが開く（バー・ブラウザ通知）',
+    appSrc.includes("ev.type === 'message' || ev.type === 'talk'")
+    && appSrc.includes('チャットを開く') && appSrc.includes('winnie-open-notice')
+    && appSrc.includes('openNoticeFromHash'));
+  const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v52'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {
