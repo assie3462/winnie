@@ -723,11 +723,11 @@ async function loadRunrunHistory() {
     wrap.appendChild(head);
     r.history.forEach((h) => {
       const row = document.createElement('div');
-      row.className = 'row wrap';
+      row.className = 'row wrap history-row';
       const name = document.createElement('span');
       name.textContent = h.fixedId + (h.waiting ? '（今、探しています）' : '');
       const b = document.createElement('button');
-      b.className = 'btn ghost';
+      b.className = 'btn ghost small';
       b.textContent = 'この人を探す';
       b.addEventListener('click', () => startRunrun({ preferId: h.fixedId }));
       row.append(name, b);
@@ -749,8 +749,10 @@ function runrunMatched(r) {
     ? '前に話した方とつながりました。' : 'お相手が見つかりました。';
   $('#runrunNext').classList.remove('hidden');
   $('#runrunEnd').classList.remove('hidden');
+  $('#view-runrun').classList.add('chatting');
   createChat($('#runrunChat'), 'match', String(r.matchId), 'るんるんルーム');
   clearInterval(runrunPoll);
+  requestAnimationFrame(() => $('#runrunChat').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 async function startRunrun(opts) {
   runrunOpts = opts || {};
@@ -772,6 +774,7 @@ async function startRunrun(opts) {
   } catch (e) { alert(e.message); }
 }
 async function stopRunrun() {
+  $('#view-runrun').classList.remove('chatting');
   clearInterval(runrunPoll);
   stopAllChats();
   $('#runrunChat').innerHTML = '';
