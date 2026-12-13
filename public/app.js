@@ -641,7 +641,7 @@ function createChat(container, type, id, title) {
     </form>
     ${voiceOk ? `<div class="voice-inline">
       <span class="voice-wave hidden" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-      <span class="voice-status">音声ボタンで通話っぽく話せます。話し終わると自動で届きます。</span>
+      <span class="voice-status">音声ボタンで通話っぽく話せます。<br>話し終わると自動で届きます。</span>
       <button type="button" class="btn small voice-retry hidden">もう一度送る</button>
     </div>` : ''}`;
   let voicePanel = null;

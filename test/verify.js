@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab53');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab54');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -548,7 +548,7 @@ async function main() {
     appSrc.indexOf('voice-call-btn') > 0
     && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">${type === \'thread\' ? \'送る\' : \'送信\'}')
     && appSrc.includes("type === 'thread' ? 'メッセージを書いてください' : 'メッセージ、書いてね！'")
-    && appSrc.includes('音声ボタンで通話っぽく話せます')
+    && appSrc.includes('音声ボタンで通話っぽく話せます。<br>話し終わると自動で届きます。')
     && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">${type === \'thread\' ? \'送る\' : \'送信\'}'));
   check('画面: 送れなかった理由と再送ボタン',
     appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
@@ -612,7 +612,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v53'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v54'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {
