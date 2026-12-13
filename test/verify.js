@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab73');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab74');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -613,7 +613,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v73'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v74'));
   const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const styleSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
   check('画面: ホーム画面追加の案内はAndroidの前でPC版だけ改行',
@@ -624,8 +624,8 @@ async function main() {
     && indexSrc.includes('相手に読み取ってもらうと、<br class="mobile-br">お話しできるようになるよ。')
     && styleSrc.includes('.mobile-br { display: none; }')
     && styleSrc.includes('@media (max-width: 699px) { .mobile-br { display: inline; } }')
-    && appSrc.includes('SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。')
-    && indexSrc.includes('<p class="note">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。<br>書き込みは7日で消えるよ。</p>')
+    && appSrc.includes('<span class="pc-only">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。</span><span class="mobile-only">SNSでログイン認証した人だけで、お話しできるルームになっているよ。</span>')
+    && indexSrc.includes('<p class="note"><span class="pc-only">SNSでログイン認証した人だけで<br>お話しできるルームになっているよ。</span><span class="mobile-only">SNSでログイン認証した人だけで、お話しできるルームになっているよ。</span><br>書き込みは7日で消えるよ。</p>')
     && indexSrc.includes('SNSでログイン認証した人だけでお話しできる「らんらん」'));
   check('画面: アイコン・ファビコン・SEO（ウィニー）',
     indexSrc.includes('<title>Winnie.（ウィニー）｜登録不要の匿名メッセージアプリ</title>')
