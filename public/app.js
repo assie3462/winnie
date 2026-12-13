@@ -46,7 +46,9 @@ function hideSplash(el) {
 window.addEventListener('load', () => {
   setTimeout(() => hideSplash($('#splash')), 5000);
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js?v=4').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=5', { updateViaCache: 'none' })
+      .then((registration) => registration.update())
+      .catch(() => {});
   }
 });
 
