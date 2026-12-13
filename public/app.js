@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 52; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 53; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -635,9 +635,9 @@ function createChat(container, type, id, title) {
     <div class="chat-head"><div class="chat-title"></div></div>
     <div class="messages"></div>
     <form class="chat-form">
-      <input class="input" type="text" maxlength="1000" placeholder="メッセージを書いてください">
+      <input class="input" type="text" maxlength="1000" placeholder="${type === 'thread' ? 'メッセージを書いてください' : 'メッセージ、書いてね！'}">
       ${voiceOk ? '<button type="button" class="voice-call-btn" aria-label="音声チャットを始める">音声</button>' : ''}
-      <button class="btn" type="submit">送る</button>
+      <button class="btn" type="submit">${type === 'thread' ? '送る' : '送信'}</button>
     </form>
     ${voiceOk ? `<div class="voice-inline">
       <span class="voice-wave hidden" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
@@ -734,7 +734,7 @@ document.addEventListener('visibilitychange', () => {
 
 
 /* ---------- 音声チャット（別画面なし・チャット画面のまま） ----------
- * 音声ボタン（送るの左）を押すとその場で始まり、話し終わると自動で届きます。
+ * 音声ボタン（送信の左）を押すとその場で始まり、話し終わると自動で届きます。
  * もう一度押すと終わります。相手も音声中なら、届いた声が自動で流れます。 */
 let playingAudio = null; // { id, el, btn }
 function stopPlayingAudio() {

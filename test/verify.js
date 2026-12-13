@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab52');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab53');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -450,7 +450,7 @@ async function main() {
   check('画面: 切り替えた画面が見えているか確かめる',
     appSrc.includes('autoOpenVisible'));
   check('画面: 画面の版がサーバーと一致（旧キャッシュ誤検知なし）',
-    appSrc.includes('const APP_TAB = 52;'));
+    appSrc.includes('const APP_TAB = 53;'));
   check('画面: 入力途中・別チャット中でも止める条件が無い',
     !appSrc.includes('autoOpenBusy'));
   check('画面: 失敗したら次の確認で開き直す（pending再試行）',
@@ -544,11 +544,12 @@ async function main() {
     appSrc.includes('forceScroll = true') && appSrc.includes('const firstLoad = !hasLoaded'));
   check('画面: iPhoneで再生できるmp4を優先録音',
     appSrc.includes("['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus'"));
-  check('画面: 音声ボタンは送るボタンの左・説明は短くチャット外・別画面なし',
+  check('画面: 音声ボタンは送信ボタンの左・案内文はメッセージ、書いてね！・説明は短くチャット外・別画面なし',
     appSrc.indexOf('voice-call-btn') > 0
-    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">送る')
+    && appSrc.indexOf('voice-call-btn') < appSrc.indexOf('type="submit">${type === \'thread\' ? \'送る\' : \'送信\'}')
+    && appSrc.includes("type === 'thread' ? 'メッセージを書いてください' : 'メッセージ、書いてね！'")
     && appSrc.includes('音声ボタンで通話っぽく話せます')
-    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">送る'));
+    && appSrc.indexOf('voice-inline') > appSrc.indexOf('type="submit">${type === \'thread\' ? \'送る\' : \'送信\'}'));
   check('画面: 送れなかった理由と再送ボタン',
     appSrc.includes('送れませんでした（') && appSrc.includes('もう一度送る'));
 
@@ -611,7 +612,7 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v52'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v53'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {
