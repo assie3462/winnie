@@ -1,6 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
-const APP_TAB = 53; // 画面の版。サーバーの版が新しければ自動で読み直します
+const APP_TAB = 56; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -1556,6 +1556,10 @@ if ('serviceWorker' in navigator) {
       prepareAutoOpenSurface();
       openFromNotice(e.data.ev);
     }
+    if (e.data && e.data.type === 'winnie-push-resubscribe'
+        && notifyEnabled() && typeof ensurePushSubscription === 'function') {
+      ensurePushSubscription().then(() => refreshNotifyBtn());
+    }
   });
 }
 /* 通知タップで新しく開かれた時（#notice=…）は、起動後にそのチャットを開く */
@@ -1809,7 +1813,74 @@ async function startEventPolling(baseline) {
   window.addEventListener('online', () => { retryPendingAutoOpen(); pollEvents(); });
 }
 /* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
- * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */
+ * オフの時はアプリ内バーもスマホ通知も出しません。画面の自動更新はそのままです。
+ *
+ * スマホ通知が来なかった原因と直し方（2026-12-13）:
+ * 通知は最初から「オン」表示なのに、許可を聞くのはオフ→オンの時だけだったため、
+ * 許可が一度も求められていませんでした。今は「オン」でも許可・登録が済んでいなければ、
+ * ボタンを押した時に許可を求めて登録します（オフにはしません）。
+ * あわせて、画面を閉じていても届く仕組み（Web Push）を登録します。
+ * iPhoneはホーム画面に追加したWinnie.から開いた時だけ通知を許可できます。
+ * Safariの通常タブでは、画面の外への通知は来ません（アプリ内バーだけ）。 */
+function isIOSDevice() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+let pushSubscribed = null; // true=登録済み / false=未登録 / null=未確認
+function urlBase64ToUint8Array(base64) {
+  const padding = '='.repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+async function swRegistrationReady() {
+  if (window.__winnieSwRegistration) return window.__winnieSwRegistration;
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
+  ]);
+}
+async function currentPushSubscription() {
+  if (!pushSupported()) return null;
+  try {
+    const reg = await swRegistrationReady();
+    return reg ? await reg.pushManager.getSubscription() : null;
+  } catch { return null; }
+}
+/* 許可（必要な時）→購読→サーバーへ登録。戻り値で理由を伝えます。 */
+async function ensurePushSubscription() {
+  if (!pushSupported()) return { ok: false, reason: 'unsupported' };
+  if (Notification.permission === 'denied') return { ok: false, reason: 'denied' };
+  if (Notification.permission !== 'granted') return { ok: false, reason: 'not-granted' };
+  try {
+    const reg = await swRegistrationReady();
+    if (!reg) return { ok: false, reason: 'no-sw' };
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { publicKey } = await api('/api/push/key');
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+    await post('/api/push/subscribe', { subscription: sub.toJSON() });
+    pushSubscribed = true;
+    return { ok: true };
+  } catch {
+    pushSubscribed = false;
+    return { ok: false, reason: 'failed' };
+  }
+}
+async function disablePush() {
+  pushSubscribed = false;
+  try { await post('/api/push/unsubscribe', {}); } catch {}
+  try {
+    const sub = await currentPushSubscription();
+    if (sub) await sub.unsubscribe();
+  } catch {}
+}
 function refreshNotifyBtn() {
   const btn = $('#notifyBtn');
   const note = $('#notifyNote');
@@ -1818,26 +1889,74 @@ function refreshNotifyBtn() {
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   btn.classList.toggle('ghost', !on);
   if (!on) {
-    note.textContent = 'お知らせは出しません。画面の更新はそのままです。';
-  } else if (!('Notification' in window)) {
-    note.textContent = '画面を開いている間は、上のお知らせで分かります。';
-  } else if (Notification.permission === 'granted') {
-    note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
+    note.textContent = 'お知らせは出しません。押すとオンになります。';
+  } else if (!pushSupported()) {
+    note.textContent = isIOSDevice() && !isStandalone()
+      ? 'iPhoneは、ホーム画面に追加したWinnie.から開くと通知が来ます。今のSafariのままでは画面の外への通知は来ません（開いている間は上のお知らせで分かります）。'
+      : '画面を開いている間は、上のお知らせで分かります。';
   } else if (Notification.permission === 'denied') {
-    note.textContent = '画面の外への通知はブラウザの設定で許可できます。画面を開いている間は、上のお知らせで分かります。';
+    note.textContent = isIOSDevice()
+      ? '通知が許可されていません。iPhoneの「設定」→「通知」→「Winnie.」で許可してください。'
+      : '通知が許可されていません。ブラウザの設定でこのサイトの通知を許可してください。';
+  } else if (Notification.permission !== 'granted') {
+    note.textContent = '通知を受け取るには、このボタンを押して許可してください。';
+  } else if (pushSubscribed === true) {
+    note.textContent = '画面を閉じていても、つながった時や新着を知らせます。押すとオフになります。';
+  } else if (pushSubscribed === false) {
+    note.textContent = '通知の登録がまだ済んでいません。このボタンを押すと登録します。';
   } else {
-    note.textContent = '押すと、画面の外への通知の許可も聞かれます。';
+    note.textContent = 'つながった時や新着を、画面の外でも知らせます。';
   }
 }
-$('#notifyBtn').addEventListener('click', async () => {
-  const turningOn = !notifyEnabled();
-  store.set('winnie_notify_off', turningOn ? '0' : '1');
-  if (turningOn && 'Notification' in window && Notification.permission === 'default') {
-    try { await Notification.requestPermission(); } catch {}
+async function enableNotifyWithPermission() {
+  /* 許可を求めるのは、ボタンを押した直後（操作の流れの中）でないと
+     iPhone等で聞かれないことがあるため、ここで真っ先に呼びます。 */
+  let permission = ('Notification' in window) ? Notification.permission : 'unsupported';
+  if (permission === 'default') {
+    try { permission = await Notification.requestPermission(); } catch {}
   }
+  store.set('winnie_notify_off', '0');
+  if (permission === 'granted') {
+    const r = await ensurePushSubscription();
+    refreshNotifyBtn();
+    if (r.ok) {
+      /* 届くことをその場で確かめられるよう、テスト通知を1回送ります */
+      try { await post('/api/push/test', {}); } catch {}
+    }
+  }
+  refreshNotifyBtn();
+}
+$('#notifyBtn').addEventListener('click', async () => {
+  const on = notifyEnabled();
+  if (!on) { await enableNotifyWithPermission(); return; }
+  /* オン表示でも許可・登録が済んでいなければ、オフにせず許可・登録を進める */
+  if (pushSupported() && Notification.permission === 'default') {
+    await enableNotifyWithPermission(); return;
+  }
+  if (pushSupported() && Notification.permission === 'granted') {
+    const sub = await currentPushSubscription();
+    if (!sub || pushSubscribed === false) {
+      const r = await ensurePushSubscription();
+      refreshNotifyBtn();
+      if (r.ok) { try { await post('/api/push/test', {}); } catch {} }
+      return;
+    }
+  }
+  store.set('winnie_notify_off', '1');
+  refreshNotifyBtn();
+  await disablePush();
   refreshNotifyBtn();
 });
 refreshNotifyBtn();
+/* 起動時：許可済みなら購読をサーバーへ登録し直す（購読が切れていても直る）。
+   許可を求めることはしません（押した時だけ聞きます）。 */
+appReady.then(async () => {
+  if (!notifyEnabled() || !pushSupported() || Notification.permission !== 'granted') {
+    refreshNotifyBtn(); return;
+  }
+  await ensurePushSubscription();
+  refreshNotifyBtn();
+});
 
 /* ---------- Winnie.について ---------- */
 $('#aboutBtn').addEventListener('click', () => {

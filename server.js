@@ -12,6 +12,7 @@ const INLINE_ASSETS = require('./assets.js');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const QRCode = require('qrcode');
+const webpush = require('web-push');
 
 const PORT = process.env.PORT || 3000;
 const SCHEMA = /^[a-z_][a-z0-9_]*$/.test(process.env.WINNIE_SCHEMA || '')
@@ -157,6 +158,19 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.events (
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_recipient ON ${SCHEMA}.events(recipient, id);
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_device ON ${SCHEMA}.push_subscriptions(device_id);
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_secrets (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.admin_login_fails (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +269,65 @@ function createApp(pool) {
    * コードを見せていた側・招待された側・入室された側の画面が変わるよう、
    * 出来事を events に残し、画面側が数秒ごとに取りに来ます（常時接続なし）。
    * ブロックしている相手からのお知らせは出しません。 */
+  /* ---------- スマホへの通知（Web Push・無料） ----------
+   * 画面を閉じていても届くよう、ブラウザのプッシュ購読へ送ります。
+   * iPhoneはホーム画面に追加したWinnie.から許可した場合だけ購読できます
+   * （Safariの通常タブでは仕組み自体がありません）。
+   * 鍵（VAPID）は環境変数が無ければ初回に自動で作ってDBに保存します。
+   * 公開リポジトリに秘密鍵は置きません。 */
+  let vapidCache = null;
+  async function vapidKeys() {
+    if (vapidCache) return vapidCache;
+    if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+      vapidCache = { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
+      return vapidCache;
+    }
+    const gen = webpush.generateVAPIDKeys();
+    await q(`INSERT INTO ${T('app_secrets')} (key, value) VALUES ('vapid_keys', $1)
+             ON CONFLICT (key) DO NOTHING`, [JSON.stringify(gen)]);
+    const row = await one(`SELECT value FROM ${T('app_secrets')} WHERE key = 'vapid_keys'`);
+    vapidCache = JSON.parse(row.value);
+    return vapidCache;
+  }
+  function pushText(type, actorLabel, refId, refName) {
+    const who = `${actorLabel} さん`;
+    switch (type) {
+      case 'exchange': return `${who}とつながりました。`;
+      case 'group_invite': return `${who}に「${refName || 'グループ'}」へ招待されました。`;
+      case 'group_join': return `${who}が「${refName || 'グループ'}」に入りました。`;
+      case 'rinrin_join': return `${who}がりんりんルームに入りました。`;
+      case 'message': return `${who}から新しいメッセージが届きました。`;
+      case 'talk': return refName && String(refId || '').startsWith('group:')
+        ? `${who}が「${refName}」でお話ししたいそうです。タップするとチャットが開きます。`
+        : `${who}がお話ししたいそうです。タップするとチャットが開きます。`;
+      default: return '新しいお知らせがあります。';
+    }
+  }
+  async function sendPushToDevice(recipient, payload, urgent) {
+    const subs = await q(`SELECT endpoint, p256dh, auth FROM ${T('push_subscriptions')} WHERE device_id = $1`, [recipient]);
+    if (!subs.length) return 0;
+    const keys = await vapidKeys();
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT || 'https://winnie-r8ug.onrender.com/',
+      keys.publicKey, keys.privateKey);
+    let sent = 0;
+    await Promise.all(subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          JSON.stringify(payload),
+          { TTL: 24 * 60 * 60, urgency: urgent ? 'high' : 'normal',
+            topic: sha256(payload.tag || 'winnie').slice(0, 32) });
+        sent++;
+      } catch (e) {
+        /* 購読が切れた端末（404/410）は掃除して、次から送らない */
+        if (e && (e.statusCode === 404 || e.statusCode === 410)) {
+          await q(`DELETE FROM ${T('push_subscriptions')} WHERE endpoint = $1`, [sub.endpoint]).catch(() => {});
+        }
+      }
+    }));
+    return sent;
+  }
   async function notify(recipient, type, actorProfile, refId, refName) {
     if (!recipient || !actorProfile || recipient === actorProfile.device_id) return;
     if (await mutuallyBlocked(recipient, actorProfile.device_id)) return;
@@ -262,6 +335,16 @@ function createApp(pool) {
              VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [recipient, type, actorProfile.device_id, actorProfile.public_id,
        refId == null ? null : String(refId), refName || null, now()]);
+    /* 画面を閉じているスマホへも届ける。送信の成否で元の操作を止めない。 */
+    const actorLabel = actorProfile.display_name || actorProfile.anon_id;
+    const ev = { type, refId: refId == null ? null : String(refId), refName: refName || null,
+      actorPublic: actorProfile.public_id, actorLabel };
+    sendPushToDevice(recipient, {
+      title: 'Winnie.',
+      body: pushText(type, actorLabel, ev.refId, ev.refName),
+      tag: `winnie-${type}-${ev.refId || ev.actorPublic}`,
+      ev, url: './#notice=' + encodeURIComponent(JSON.stringify(ev)),
+    }, type === 'talk' || type === 'exchange').catch(() => {});
   }
   /* 新着メッセージのお知らせは、同じ相手・同じ場所なら1分に1回まで（うるさくしない） */
   async function notifyMessage(recipient, actorProfile, channelKey, channelName) {
@@ -320,6 +403,7 @@ function createApp(pool) {
     await q(`DELETE FROM ${T('scan_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('voice_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('events')} WHERE created_at < $1`, [t - 30 * DAY]);
+    await q(`DELETE FROM ${T('push_subscriptions')} WHERE updated_at < $1`, [t - 180 * DAY]);
     /* 探すのをやめた人の待ち行列は消す（閉じた画面の相手とつながってしまう防止） */
     await q(`DELETE FROM ${T('match_queue')} WHERE created_at < $1`, [t - 90000]);
     await q(`DELETE FROM ${T('matches')} WHERE active = 0 AND created_at < $1`, [t - 30 * DAY]);
@@ -363,7 +447,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab55' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab56' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -489,6 +573,67 @@ function createApp(pool) {
         refId: e.ref_id, refName: e.ref_name, createdAt: Number(e.created_at),
       })),
     });
+  }));
+  /* スマホ通知（Web Push）の購読。通知オフにしたら購読を消すので、
+     サーバー側でも「送らない」が守られます。 */
+  const PUSH_HOSTS = ['fcm.googleapis.com', 'web.push.apple.com', 'updates.push.services.mozilla.com'];
+  function validPushSubscription(sub) {
+    if (!sub || typeof sub.endpoint !== 'string' || sub.endpoint.length > 2000) return false;
+    let u;
+    try { u = new URL(sub.endpoint); } catch { return false; }
+    if (u.protocol !== 'https:') return false;
+    const hostOk = PUSH_HOSTS.includes(u.hostname)
+      || u.hostname.endsWith('.push.apple.com')
+      || u.hostname.endsWith('.push.services.mozilla.com')
+      || u.hostname.endsWith('.notify.windows.com');
+    if (!hostOk) return false;
+    const k = sub.keys || {};
+    const b64 = /^[A-Za-z0-9_-]+$/;
+    if (!b64.test(k.p256dh || '') || !b64.test(k.auth || '')) return false;
+    try {
+      return Buffer.from(k.p256dh, 'base64url').length === 65
+        && Buffer.from(k.auth, 'base64url').length === 16;
+    } catch { return false; }
+  }
+  app.get('/api/push/key', h(async (req, res) => {
+    res.json({ publicKey: (await vapidKeys()).publicKey });
+  }));
+  app.post('/api/push/subscribe', h(async (req, res) => {
+    const sub = (req.body || {}).subscription;
+    if (!validPushSubscription(sub)) {
+      return res.status(400).json({ error: '通知の登録ができませんでした。もう一度お試しください。' });
+    }
+    const t = now();
+    await q(`INSERT INTO ${T('push_subscriptions')} (endpoint, device_id, p256dh, auth, created_at, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$5)
+             ON CONFLICT (endpoint) DO UPDATE SET device_id = EXCLUDED.device_id,
+               p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, updated_at = EXCLUDED.updated_at`,
+      [sub.endpoint, req.deviceId, sub.keys.p256dh, sub.keys.auth, t]);
+    res.json({ ok: true });
+  }));
+  app.post('/api/push/unsubscribe', h(async (req, res) => {
+    const endpoint = String((req.body || {}).endpoint || '');
+    if (endpoint) {
+      await q(`DELETE FROM ${T('push_subscriptions')} WHERE endpoint = $1 AND device_id = $2`,
+        [endpoint, req.deviceId]);
+    } else {
+      /* 通知オフ：この端末への購読を全部消す */
+      await q(`DELETE FROM ${T('push_subscriptions')} WHERE device_id = $1`, [req.deviceId]);
+    }
+    res.json({ ok: true });
+  }));
+  const lastPushTestAt = new Map();
+  app.post('/api/push/test', h(async (req, res) => {
+    if (Date.now() - (lastPushTestAt.get(req.deviceId) || 0) < 30000) {
+      return res.status(429).json({ error: '少し待ってから、もう一度お試しください。' });
+    }
+    lastPushTestAt.set(req.deviceId, Date.now());
+    const sent = await sendPushToDevice(req.deviceId, {
+      title: 'Winnie.', body: '通知のテストです。届いていたら大丈夫です。',
+      tag: 'winnie-test', ev: null, url: './',
+    }, true);
+    if (!sent) return res.status(400).json({ error: '通知の登録がまだできていません。' });
+    res.json({ ok: true, sent });
   }));
   app.post('/api/profile/token/reissue', h(async (req, res) => {
     res.json({ ok: true, deviceToken: await issueToken(req.deviceId) });

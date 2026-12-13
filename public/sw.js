@@ -3,10 +3,10 @@
  * HTMLは最新を優先しつつ、遅い回線では一定時間でキャッシュ表示に切り替えます。
  * チャットの内容（/api/）はキャッシュしません（QR・アイコン画像は除く）。
  */
-const CACHE = 'winnie-shell-v55';
+const CACHE = 'winnie-shell-v56';
 const SHELL = [
-  './style.css?v=20261213-tab55',
-  './app.js?v=20261213-tab55',
+  './style.css?v=20261213-tab56',
+  './app.js?v=20261213-tab56',
   './manifest.json',
   './splash-828.webp?v=29',
   './icons/icon-192.webp?v=29',
@@ -48,6 +48,38 @@ self.addEventListener('notificationclick', (e) => {
       }
     }
     await self.clients.openWindow(data.url || './');
+  })());
+});
+
+/* スマホ通知（Web Push）：画面を閉じていても届きます。
+   タップした時の開き方は、上の notificationclick が受け持ちます。 */
+self.addEventListener('push', (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch {
+    data = { body: e.data ? e.data.text() : '' };
+  }
+  const ev = data.ev || null;
+  e.waitUntil(self.registration.showNotification(data.title || 'Winnie.', {
+    body: data.body || '新しいお知らせがあります。',
+    tag: data.tag || 'winnie',
+    icon: 'icons/icon-192.webp?v=29',
+    data: { ev, url: data.url || './' },
+  }));
+});
+
+/* 購読が作り直されたら、開いている画面に知らせて登録し直してもらいます。
+   画面が無ければ、次に開いた時に登録し直します。 */
+self.addEventListener('pushsubscriptionchange', (e) => {
+  e.waitUntil((async () => {
+    try {
+      const key = e.oldSubscription && e.oldSubscription.options
+        ? e.oldSubscription.options.applicationServerKey : null;
+      if (key) {
+        await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }
+    } catch {}
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    clients.forEach((c) => c.postMessage({ type: 'winnie-push-resubscribe' }));
   })());
 });
 

@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab55');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab56');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -450,7 +450,7 @@ async function main() {
   check('画面: 切り替えた画面が見えているか確かめる',
     appSrc.includes('autoOpenVisible'));
   check('画面: 画面の版がサーバーと一致（旧キャッシュ誤検知なし）',
-    appSrc.includes('const APP_TAB = 53;'));
+    appSrc.includes('const APP_TAB = 56;'));
   check('画面: 入力途中・別チャット中でも止める条件が無い',
     !appSrc.includes('autoOpenBusy'));
   check('画面: 失敗したら次の確認で開き直す（pending再試行）',
@@ -613,7 +613,57 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v55'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v56'));
+
+console.log('[スマホ通知（Web Push）]');
+  const P1 = { deviceId: 'device-push-001', token: null };
+  const P2 = { deviceId: 'device-push-002', token: null };
+  await call(P1, 'POST', '/api/profile', {});
+  const p1Pub = (await call(P1, 'GET', '/api/qr/mine')).json.publicId;
+  r = await call(P2, 'POST', '/api/profile', {});
+  r = await call(P1, 'GET', '/api/push/key');
+  check('push: 公開鍵が取れる（87文字）', r.status === 200 && typeof r.json.publicKey === 'string' && r.json.publicKey.length === 87);
+  const vapidPub = r.json.publicKey;
+  r = await call(P1, 'GET', '/api/push/key');
+  check('push: 公開鍵は毎回同じ（DB保存）', r.json.publicKey === vapidPub);
+  const fakeKeys = { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 3)]).toString('base64url'),
+    auth: Buffer.alloc(16, 5).toString('base64url') };
+  r = await call(P1, 'POST', '/api/push/subscribe',
+    { subscription: { endpoint: 'https://web.push.apple.com/test-endpoint-1', keys: fakeKeys } });
+  check('push: iPhone想定の購読を登録できる', r.status === 200 && r.json.ok === true, JSON.stringify(r.json));
+  r = await call(P1, 'POST', '/api/push/subscribe',
+    { subscription: { endpoint: 'https://evil.example.com/x', keys: fakeKeys } });
+  check('push: 知らない宛先は400（勝手な送信先を登録できない）', r.status === 400);
+  r = await call(P1, 'POST', '/api/push/subscribe',
+    { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: 'AA', auth: 'AA' } } });
+  check('push: 鍵の形が違う購読は400', r.status === 400);
+  const subRows = await pool.query(`SELECT COUNT(*)::int AS c FROM winnie.push_subscriptions WHERE device_id = 'device-push-001'`);
+  check('push: 購読がDBに1件だけ残る', subRows.rows[0].c === 1);
+  /* 通知が起きても元の操作（お話しする等）が止まらないこと */
+  await call(P2, 'POST', '/api/qr/scan', { payload: `WINNIE:${p1Pub}`, choice: 'ronron' });
+  r = await call(P2, 'POST', '/api/talk', { type: 'pair', id: p1Pub });
+  check('push: 購読相手への通知でも操作は200（送信失敗で止まらない）', r.status === 200);
+  r = await call(P1, 'POST', '/api/push/unsubscribe', {});
+  check('push: 通知オフで購読を消せる', r.status === 200 && r.json.ok === true);
+  const subRows2 = await pool.query(`SELECT COUNT(*)::int AS c FROM winnie.push_subscriptions WHERE device_id = 'device-push-001'`);
+  check('push: オフ後は購読が0件（サーバーからも送らない）', subRows2.rows[0].c === 0);
+  r = await call(P1, 'POST', '/api/push/test', {});
+  check('push: 未登録のテスト通知は400案内', r.status === 400);
+  check('画面: オン表示でも許可が無ければ押した時に許可を求める（オフにしない）',
+    appSrc.includes("Notification.permission === 'default'")
+    && appSrc.includes('enableNotifyWithPermission')
+    && appSrc.includes('await Notification.requestPermission()'));
+  check('画面: 購読してサーバーへ登録＋テスト通知',
+    appSrc.includes('pushManager.subscribe')
+    && appSrc.includes("post('/api/push/subscribe'")
+    && appSrc.includes("post('/api/push/test'"));
+  check('画面: iPhoneはホーム画面追加が要る旨を平易に案内',
+    appSrc.includes('ホーム画面に追加したWinnie.から開くと通知が来ます'));
+  check('画面: 起動時に許可済み購読を登録し直す',
+    appSrc.includes('appReady.then') && appSrc.includes('ensurePushSubscription'));
+  check('SW: pushを受けて通知表示＋タップで開く',
+    swSrc.includes("addEventListener('push'") && swSrc.includes('showNotification')
+    && swSrc.includes('notificationclick'));
 
   console.log('[管理画面]');
   async function adminLogin(pw) {
