@@ -12,14 +12,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261213-tab6">
+<link rel="preload" as="image" href="splash.jpg" fetchpriority="high">
+<link rel="stylesheet" href="style.css?v=20261213-tab7">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
-<div id="splash" class="splash"><img src="splash.jpg" alt="Winnie."></div>
+<div id="splash" class="splash"><img src="splash.jpg" alt="Winnie." fetchpriority="high" decoding="async"></div>
 <div id="endSplash" class="splash hidden"><img src="splash.jpg" alt="Winnie."></div>
 <div id="ended" class="ended hidden">
   <p class="ended-title">アプリを終了しました。</p>
@@ -35,7 +33,7 @@
   <!-- ホーム -->
   <section id="view-home" class="view">
     <div class="card mascot-card">
-      <img class="mascot-img" src="icons/icon-512.png" alt="Winnie. のうさぎさんとくまさん">
+      <img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん">
       <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
       <p class="mascot-sub">登録はいりません。気持ちのままに、そっと置いていってください。</p>
     </div>
@@ -226,6 +224,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab6"></script>
+<script src="app.js?v=20261213-tab7"></script>
 </body>
 </html>

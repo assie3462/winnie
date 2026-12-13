@@ -46,7 +46,7 @@ function hideSplash(el) {
 window.addEventListener('load', () => {
   setTimeout(() => hideSplash($('#splash')), 5000);
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js?v=6', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=7', { updateViaCache: 'none' })
       .then((registration) => registration.update())
       .catch(() => {});
   }
@@ -90,7 +90,7 @@ function showView(v) {
   if (v === 'rinrin') loadRinrinMine();
   if (v === 'renren') loadGroups();
   if (v === 'ronron') loadPairs();
-  if (v === 'board') loadThreads();
+  if (v === 'board') { loadBoardMetaOnce(); loadThreads(); }
   if (v === 'ranran') loadRanran();
   window.scrollTo(0, 0);
 }
@@ -621,6 +621,8 @@ async function loadPairs() {
 }
 
 /* ---------- 名無しさんルーム（掲示板） ---------- */
+let boardMetaLoaded = false;
+function loadBoardMetaOnce() { if (!boardMetaLoaded) { boardMetaLoaded = true; loadBoardMeta(); } }
 async function loadBoardMeta() {
   try {
     const r = await api('/api/board/categories');
@@ -681,8 +683,6 @@ function openThread(threadId, title) {
 /* ---------- 起動 ---------- */
 (async () => {
   renderRoomCards();
-  await loadProfile().catch(() => {});
-  loadBlocks();
-  loadBoardMeta();
+  await Promise.all([loadProfile().catch(() => {}), loadBlocks()]);
   if (myProfile && myProfile.runrunId) $('#runrunFixed').textContent = myProfile.runrunId;
 })();

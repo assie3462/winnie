@@ -273,7 +273,19 @@ function createApp(pool) {
     try { await pool.query('SELECT 1'); res.json({ ok: true }); }
     catch { res.status(503).json({ ok: false }); }
   }));
-  app.use(express.static(path.join(__dirname, 'public')));
+  app.use(express.static(path.join(__dirname, 'public'), {
+    setHeaders(res, filePath) {
+      if (/\.html$/.test(filePath) || filePath.endsWith('sw.js')) {
+        res.set('Cache-Control', 'no-cache');
+      } else if (/\.(?:css|js)$/.test(filePath) && res.req.query && res.req.query.v) {
+        res.set('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (/\.(?:jpg|jpeg|png|webp|svg|ico)$/.test(filePath)) {
+        res.set('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+      } else {
+        res.set('Cache-Control', 'public, max-age=3600');
+      }
+    },
+  }));
 
   function deviceOf(req) {
     const d = req.header('x-device-id');
