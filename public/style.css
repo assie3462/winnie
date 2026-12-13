@@ -24,8 +24,8 @@
   --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.35);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; width: 100%; max-width: 100%; overflow-x: hidden; overflow-x: clip; }
-html { scroll-padding-top: 76px; scroll-padding-bottom: 122px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { margin: 0; padding: 0; width: 100%; max-width: 100%; height: 100%; overflow: hidden; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   background-color: var(--bg);
   /* 黒板：消し跡のムラとチョークの粉 */
@@ -42,15 +42,16 @@ body {
   color: var(--ink);
   font-family: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-size: 17px; line-height: 1.65;
-  padding-bottom: calc(114px + env(safe-area-inset-bottom));
-  min-height: 100vh; min-height: -webkit-fill-available; min-height: 100dvh;
+  /* 枠内に閉じ込める：画面全体はスクロールせず、本文(main)だけが枠内でスクロール */
+  display: flex; flex-direction: column;
+  height: 100vh; height: -webkit-fill-available; height: 100dvh;
+  padding: 12px; overflow: hidden;
   -webkit-tap-highlight-color: transparent;
 }
 /* 黒板の木枠と四隅の陰。Safariではツールバーの出入りで
  * fixed inset:0 の下端が画面外に残るため、高さを表示領域に合わせる */
 body::after {
-  content: ""; position: fixed; top: 0; left: 0; right: 0; z-index: 30; pointer-events: none;
-  height: 100vh; height: -webkit-fill-available; height: 100dvh;
+  content: ""; position: fixed; inset: 0; z-index: 30; pointer-events: none;
   box-shadow:
     inset 0 0 0 8px #5d3f27,
     inset 0 0 0 10px #7a5636,
@@ -70,20 +71,20 @@ h2 {
 
 /* 起動・終了の画像（絵柄はそのまま） */
 .splash {
-  position: fixed; inset: 0; z-index: 100; background: #15271e;
+  position: fixed; inset: 12px; z-index: 100; background: #15271e;
   display: flex; align-items: center; justify-content: center;
   transition: opacity 0.35s ease;
 }
 .splash.fade-out { opacity: 0; pointer-events: none; }
 .splash img { width: 100%; height: 100%; object-fit: contain; }
 .ended {
-  position: fixed; inset: 0; z-index: 100; background: var(--bg);
+  position: fixed; inset: 12px; z-index: 100; background: var(--bg);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
 }
 .ended-title { font-size: 20px; font-weight: 700; color: var(--green-deep); }
 
 .topbar {
-  position: sticky; top: 0; z-index: 10;
+  position: relative; flex: none; z-index: 10; margin: 6px 6px 0; border-radius: 18px;
   display: flex; justify-content: space-between; align-items: center;
   padding: 16px 20px 10px;
   background: rgba(29, 53, 42, 0.92);
@@ -93,7 +94,13 @@ h2 {
 .logo { font-size: 26px; font-weight: 800; font-style: italic; color: var(--green-deep); letter-spacing: 0.5px; }
 .logo::after { content: " ♡"; color: var(--peach); font-style: normal; }
 
-main { max-width: 760px; margin: 0 auto; padding: 10px 16px 20px; }
+main {
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: 760px; margin: 0 auto;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 16px calc(104px + env(safe-area-inset-bottom));
+  scroll-padding-bottom: calc(104px + env(safe-area-inset-bottom));
+}
 .view { display: block; }
 
 .card {
@@ -313,7 +320,7 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
 }
 
 .modal {
-  position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, 0.55);
+  position: fixed; inset: 12px; z-index: 90; background: rgba(0, 0, 0, 0.55);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .modal-box {
@@ -324,18 +331,17 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
 /* スマホ幅でもPC版と同じ画面構成。寸法だけ縮めて2列・7タブを保つ。
  * 木枠は四辺12px。スマホでは全要素を枠の内側（左右18px以上）に収める。 */
 @media (max-width: 699px) {
-  body { padding-bottom: calc(126px + env(safe-area-inset-bottom)); }
   /* ぼかしはSafariで重いためスマホでは切る */
   .topbar, #tabbar { backdrop-filter: none; -webkit-backdrop-filter: none; }
   #tabbar { background: rgba(38, 64, 51, 0.97); }
   .topbar {
-    top: 12px; margin: 12px calc(18px + env(safe-area-inset-right)) 0 calc(18px + env(safe-area-inset-left));
-    padding: 10px 14px 8px; border-radius: 0 0 18px 18px;
+    margin: 6px calc(6px + env(safe-area-inset-right)) 0 calc(6px + env(safe-area-inset-left));
+    padding: 10px 14px 8px;
   }
   .logo { min-width: 0; }
   main {
-    padding-left: calc(18px + env(safe-area-inset-left));
-    padding-right: calc(18px + env(safe-area-inset-right));
+    padding-left: calc(6px + env(safe-area-inset-left));
+    padding-right: calc(6px + env(safe-area-inset-right));
   }
   h2, .note { margin-left: 0; margin-right: 0; max-width: 100%; overflow-wrap: anywhere; }
   .card, .chat, .thread-item, .group-item, .pair-item, .room-item {
@@ -364,7 +370,6 @@ body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 
   #tabbar .tab { overflow: hidden; font-size: clamp(7px, 2.26vw, 12px); min-height: 50px; padding: 4px 0 3px; gap: 2px; }
   #tabbar .tab-icon { width: 27px; height: 27px; font-size: 14px; }
   #tabbar .tab-icon svg { width: 15px; height: 15px; }
-  .splash, .ended, .modal { inset: 12px; }
   .modal { padding: 10px; }
   .modal-box { max-width: 100%; }
 }

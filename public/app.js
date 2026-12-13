@@ -100,7 +100,7 @@ function showView(v) {
   if (v === 'ronron') loadPairs();
   if (v === 'board') { loadBoardMetaOnce(); loadThreads(); }
   if (v === 'ranran') loadRanran();
-  window.scrollTo(0, 0);
+  $('#main').scrollTop = 0;
 }
 
 /* ---------- プロフィール ---------- */
