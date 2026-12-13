@@ -237,17 +237,17 @@ body.keyboard-open .chat-form { bottom: 8px; }
   position: fixed; left: 6px; right: 6px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 40;
   display: grid; grid-template-columns: repeat(6, 1fr) 1.28fr; gap: 3px;
   background: rgba(22, 40, 31, 0.96);
-  border: 2px solid var(--line); border-radius: 24px;
+  border: 2px solid var(--line); border-radius: 999px;
   box-shadow: var(--shadow-lg); padding: 5px;
   max-width: 740px; margin: 0 auto;
   transition: transform 0.25s ease, opacity 0.25s ease;
 }
 body.keyboard-open #tabbar { transform: translateY(calc(100% + 28px)); opacity: 0; pointer-events: none; }
 #tabbar .tab {
-  min-width: 0; color: var(--muted);
-  /* PC版元の色：非選択は枠なし・地なし・落ち着いた文字色 */
-  background: transparent;
-  border: none;
+  min-width: 0; color: #d9ecd4;
+  /* PC版と同じ中抜きピル：非選択は淡緑の枠線＋暗い地 */
+  background: rgba(255, 255, 255, 0.02);
+  border: 2px solid rgba(139, 232, 155, 0.55);
   border-radius: 999px; padding: 8px 1px; font-size: clamp(10.5px, 2.85vw, 15px); letter-spacing: 0.01em;
   font-weight: 700; cursor: pointer; min-height: 46px; user-select: none; -webkit-user-select: none; white-space: nowrap;
   display: flex; align-items: center; justify-content: center;
