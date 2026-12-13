@@ -149,13 +149,16 @@ for (const id of ['#myQr', '#rinrinQr']) {
   });
   img.addEventListener('load', () => { delete img.dataset.retried; });
 }
-const DEFAULT_ICON = 'icons/icon-192.webp?v=28';
+const DEFAULT_ICON = 'icons/icon-192.webp?v=29';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
 }
 function renderProfile() {
-  $('#myLabel').textContent = myProfile.label;
+  /* 自分の画面だけ「名前（コード：数字）」と出す。初期名のときは数字を重ねない */
+  const code = String(myProfile.anonId || '').split('_').pop();
+  const baseName = myProfile.displayName || '名無しさん';
+  $('#myLabel').textContent = code ? `${baseName}（コード：${code}）` : myProfile.label;
   $('#myIcon').src = myProfile.iconUrl || DEFAULT_ICON;
   $('#nameInput').value = myProfile.displayName || '';
   $('#myQr').src = '/api/qr.svg?data=' + encodeURIComponent('WINNIE:' + myProfile.publicId);
