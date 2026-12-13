@@ -354,7 +354,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab42' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -437,6 +437,27 @@ function createApp(pool) {
   /* お知らせ取得：since より新しい出来事だけ返す。since=-1 は基準位置の確認だけ。 */
   app.get('/api/events', h(async (req, res) => {
     const since = Number(req.query.since);
+    if (req.query.recent === '1') {
+      /* 起動直後用：最近の出来事20件（古い順）。直前に届いた分を取りこぼさないため */
+      const [latest, rowsDesc] = await Promise.all([
+        latestEventId(req.deviceId),
+        q(`SELECT e.*, p.display_name, p.anon_id FROM ${T('events')} e
+             LEFT JOIN ${T('profiles')} p ON p.device_id = e.actor_device
+             LEFT JOIN ${T('blocks')} b ON b.device_id = $1 AND b.blocked_public = e.actor_public
+            WHERE e.recipient = $1 AND b.device_id IS NULL
+            ORDER BY e.id DESC LIMIT 20`, [req.deviceId]),
+      ]);
+      const rows = rowsDesc.reverse();
+      return res.json({
+        latestEventId: latest,
+        events: rows.map((e) => ({
+          id: e.id, type: e.type,
+          actorPublic: e.actor_public,
+          actorLabel: e.anon_id ? (e.display_name || e.anon_id) : '名無しさん',
+          refId: e.ref_id, refName: e.ref_name, createdAt: Number(e.created_at),
+        })),
+      });
+    }
     if (!Number.isFinite(since) || since < 0) {
       return res.json({ events: [], latestEventId: await latestEventId(req.deviceId) });
     }

@@ -1,5 +1,6 @@
 'use strict';
 /* Winnie. 画面の動作 */
+const APP_TAB = 42; // 画面の版。サーバーの版が新しければ自動で読み直します
 const $ = (s) => document.querySelector(s);
 
 /* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
@@ -106,10 +107,36 @@ appReady.then(() => {
   const wait = Math.max(0, 3500 - (Date.now() - splashStart));
   setTimeout(finishSplash, wait);
 });
+/* 新しい版が出ていたら、古い画面のままにならないよう1回だけ自動で読み直します。
+ * 同じ版では繰り返さないので、起動画像がループすることはありません。 */
+function reloadForNewVersion(tab) {
+  try {
+    const key = 'winnie_reloaded_tab' + tab;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+  } catch {}
+  location.reload();
+}
+async function checkAppVersion() {
+  try {
+    const r = await fetch('healthz?vcheck=' + Date.now(), { cache: 'no-store' });
+    const d = await r.json();
+    const m = String((d && d.version) || '').match(/tab(\d+)/);
+    if (m && Number(m[1]) > APP_TAB) reloadForNewVersion(m[1]);
+  } catch {}
+}
 window.addEventListener('load', () => {
+  checkAppVersion();
+  setInterval(checkAppVersion, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
   const registerSw = () => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController) reloadForNewVersion(APP_TAB);
+      });
+      /* 版ごとにURLを変え、スマホでも更新を確実に取りに行かせます */
+      navigator.serviceWorker.register('sw.js?v=' + APP_TAB, { updateViaCache: 'none' })
         .then((registration) => { window.__winnieSwRegistration = registration; registration.update(); })
         .catch(() => {});
     }
@@ -1160,43 +1187,56 @@ function browserNotify(ev, text) {
 function notifyEnabled() { return store.get('winnie_notify_off') !== '1'; }
 /* ---------- 受け取った側をすぐチャット画面へ ----------
  * 相手がろんろん／れんれんを選んだら、ボタン待ちにせずそのチャットを開きます。
- * ただし入力途中・別のチャットを開いている時は邪魔をせず、お知らせバーで知らせます。
- * 画面が見えていない時は通知だけ出し、戻ってきた時に開きます。
+ * 入力途中・別のチャット表示中・他ルーム表示中でも切り替えます
+ * （2026-12-13 ユーザー再指摘「すぐチャット画面になるよう直ってな」。
+ *  前回は配慮条件で止まる場合があったため、条件を無くしました）。
+ * 画面が見えていない時だけ通知を出し、戻ってきた時に開きます。
  * 通知オフでも画面の切り替え自体は行います。 */
 let pendingAutoOpen = null;
 function autoOpenTarget(ev) {
-  if (ev.type === 'exchange' && ev.refName === 'ronron') return 'pair:' + ev.actorPublic;
+  /* 旧い画面から読み取られた場合（選んだルームが付いていない exchange）も
+     ろんろんとして開きます。後かられんれん招待が来ればそちらへ切り替わります。 */
+  if (ev.type === 'exchange') return 'pair:' + ev.actorPublic;
   if (ev.type === 'group_invite' || ev.type === 'group_join') return 'group:' + ev.refId;
   return null;
 }
-const VIEW_CHAT_BOX = { rinrin: '#rinrinChat', renren: '#renrenChat', runrun: '#runrunChat', ranran: '#ranranChat', ronron: '#ronronChat', board: '#threadView' };
-function autoOpenBusy(targetKey) {
-  /* 「閉じる」の画像表示中は切り替えない（終わったらトップへ戻る流れを邪魔しない） */
-  if (!$('#endSplash').classList.contains('hidden')) return true;
-  /* 入力途中（文字が入っている入力欄に触れている）は切り替えない */
-  const ae = document.activeElement;
-  if (ae && ae.matches('input, textarea') && ae.value && ae.value.trim()) return true;
-  /* 別のチャットを開いて見ている時も切り替えない（同じチャットならそのまま） */
-  const boxSel = VIEW_CHAT_BOX[activeView];
-  if (boxSel && $(boxSel).querySelector('.chat')) {
-    const openKey = Object.keys(chats).find((k) => chats[k].container === $(boxSel));
-    if (openKey && openKey !== targetKey) return true;
-  }
-  return false;
+function isFreshAutoOpen(ev, nowMs) {
+  /* 何時間も前の出来事で急に画面が飛ばないよう、自動切替は10分以内のものだけ。
+     古いものはお知らせバーで知らせます。時刻が無いものは新しいものとして扱います。 */
+  if (!ev.createdAt) return true;
+  return (nowMs || Date.now()) - ev.createdAt < 10 * 60 * 1000;
+}
+function prepareAutoOpenSurface() {
+  /* 起動画像・閉じる画像・紹介ページ・カメラが前に出ていても、チャットが見える状態にする */
+  finishSplash();
+  if (endTimer) { clearTimeout(endTimer); endTimer = null; }
+  $('#endSplash').classList.add('hidden');
+  $('#aboutOverlay').classList.add('hidden');
+  if (typeof activeScanStop !== 'undefined' && activeScanStop) activeScanStop();
 }
 function tryAutoOpen(ev) {
   const targetKey = autoOpenTarget(ev);
-  if (!targetKey) return false;
+  if (!targetKey || !isFreshAutoOpen(ev)) return false;
   if (document.hidden) { pendingAutoOpen = ev; return true; }
-  if (autoOpenBusy(targetKey)) return false;
-  pendingAutoOpen = null;
+  prepareAutoOpenSurface();
   openFromNotice(ev);
+  pendingAutoOpen = null;
   return true;
+}
+function retryPendingAutoOpen() {
+  if (!pendingAutoOpen || document.hidden) return;
+  const ev = pendingAutoOpen;
+  try {
+    if (tryAutoOpen(ev)) return;
+  } catch {}
+  pendingAutoOpen = ev; // 失敗したら次の確認でまた開く
 }
 function showNotice(ev) {
   const text = noticeText(ev);
   /* ろんろん／れんれんは、まず自動でチャット画面へ（通知オフでも切り替える） */
-  const autoOpened = tryAutoOpen(ev);
+  let autoOpened = false;
+  try { autoOpened = tryAutoOpen(ev); }
+  catch { pendingAutoOpen = ev; autoOpened = true; }
   if (!notifyEnabled()) {
     /* 通知オフ：バーもブラウザ通知も出さない。一覧の更新（画面の変化）は続ける */
     if (activeView === 'ronron') loadPairs();
@@ -1248,6 +1288,7 @@ function showNotice(ev) {
 }
 let lastPollAt = 0;
 async function pollEvents() {
+  retryPendingAutoOpen();
   if (eventPolling) return;
   if (lastEventId == null) {
     /* 基準位置がまだ取れていない時は、まず今の位置だけ聞く */
@@ -1277,7 +1318,8 @@ async function pollEvents() {
         if (Date.now() - (lastNoticeAt[key] || 0) < 30000) return;
         lastNoticeAt[key] = Date.now();
       }
-      showNotice(ev);
+      try { showNotice(ev); }
+      catch { if (autoOpenTarget(ev)) pendingAutoOpen = ev; }
     });
     if (typeof r.latestEventId === 'number' && r.latestEventId > lastEventId) {
       lastEventId = r.latestEventId;
@@ -1289,32 +1331,34 @@ async function startEventPolling(baseline) {
   const stored = store.get('winnie_last_event');
   if (stored != null && stored !== '') {
     lastEventId = Number(stored) || 0;
-  } else if (typeof baseline === 'number') {
-    /* 初回は今までの出来事をまとめて出さず、ここから先だけ知らせる */
-    lastEventId = baseline;
-    store.set('winnie_last_event', String(lastEventId));
   } else {
-    /* 基準位置が分からない時は、まず今の位置だけ聞く（古いお知らせを出さない） */
+    /* 初回・保存が消えた直後でも、直前に届いた「つながりました」を取りこぼさないよう、
+       最近の出来事を確認して、10分以内のろんろん／れんれんだけすぐ開きます。
+       それより古いお知らせはまとめて出しません。 */
     try {
-      const r = await api('/api/events?since=-1');
-      lastEventId = typeof r.latestEventId === 'number' ? r.latestEventId : 0;
+      const r = await api('/api/events?recent=1');
+      lastEventId = typeof r.latestEventId === 'number' ? r.latestEventId : (baseline || 0);
       store.set('winnie_last_event', String(lastEventId));
-    } catch { lastEventId = null; }
+      const evs = (r.events || []).filter((ev) => autoOpenTarget(ev) && isFreshAutoOpen(ev));
+      if (evs.length) {
+        const ev = evs[evs.length - 1];
+        seenEventIds.add(ev.id);
+        try { tryAutoOpen(ev); } catch { pendingAutoOpen = ev; }
+      }
+    } catch {
+      lastEventId = typeof baseline === 'number' ? baseline : null;
+      if (lastEventId != null) store.set('winnie_last_event', String(lastEventId));
+    }
   }
   pollEvents();
   /* 表示中は1.5秒ごとに確認し、受け取った側がすぐチャットへ切り替わるようにする */
   setInterval(pollEvents, 1500);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
+    retryPendingAutoOpen();
     pollEvents();
-    /* 見えていない間に届いたろんろん／れんれんは、戻ってきたらすぐ開く */
-    if (pendingAutoOpen && !autoOpenBusy(autoOpenTarget(pendingAutoOpen))) {
-      const ev = pendingAutoOpen;
-      pendingAutoOpen = null;
-      openFromNotice(ev);
-    }
   });
-  window.addEventListener('focus', pollEvents);
+  window.addEventListener('focus', () => { retryPendingAutoOpen(); pollEvents(); });
 }
 /* 通知のオン／オフ切り替え（トップページ。設定はこの端末に保存され、次回も維持されます。
  * オフの時はアプリ内バーもブラウザ通知も出しません。画面の自動更新はそのままです） */

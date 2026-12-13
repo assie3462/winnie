@@ -401,6 +401,53 @@ async function main() {
   check('既にメンバーでも招待のたび知らせる（すぐ開ける）',
     r.json.events.filter((e) => e.type === 'group_invite').length === inviteCount + 1);
 
+  /* 起動直後でも直前の出来事を取りこぼさない（recent） */
+  r = await call(K, 'GET', '/api/events?recent=1');
+  check('recentで直前の招待が取れる（起動直後の取りこぼし防止）',
+    r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
+    typeof r.json.latestEventId === 'number');
+  r = await call(null, 'GET', '/healthz');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab42');
+
+  /* 画面側ロジック（app.jsから関数を取り出して実行） */
+  const fs = require('fs');
+  const appSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  function extractFn(name) {
+    const i = appSrc.indexOf('function ' + name + '(');
+    if (i < 0) return null;
+    let depth = 0;
+    for (let j = appSrc.indexOf('{', i); j < appSrc.length; j++) {
+      if (appSrc[j] === '{') depth++;
+      else if (appSrc[j] === '}' && --depth === 0) return appSrc.slice(i, j + 1);
+    }
+    return null;
+  }
+  const autoOpenTarget = eval('(' + extractFn('autoOpenTarget').replace('function autoOpenTarget', 'function') + ')');
+  const isFreshAutoOpen = eval('(' + extractFn('isFreshAutoOpen').replace('function isFreshAutoOpen', 'function') + ')');
+  check('画面: ろんろん選択は1対1チャットが対象',
+    autoOpenTarget({ type: 'exchange', refName: 'ronron', actorPublic: 'p1' }) === 'pair:p1');
+  check('画面: 旧画面からの読み取り（選択なし）でも1対1チャットが対象',
+    autoOpenTarget({ type: 'exchange', refName: null, actorPublic: 'p1' }) === 'pair:p1');
+  check('画面: れんれん招待はグループチャットが対象',
+    autoOpenTarget({ type: 'group_invite', refId: 7 }) === 'group:7');
+  check('画面: グループ入室もグループチャットが対象',
+    autoOpenTarget({ type: 'group_join', refId: 7 }) === 'group:7');
+  check('画面: 新着メッセージは自動切替の対象外',
+    autoOpenTarget({ type: 'message', refId: 'pair:p1' }) === null);
+  const nowMs = Date.now();
+  check('画面: 10分以内の出来事は自動切替する',
+    isFreshAutoOpen({ createdAt: nowMs - 60 * 1000 }, nowMs) === true);
+  check('画面: 古い出来事は自動切替しない（バーで知らせる）',
+    isFreshAutoOpen({ createdAt: nowMs - 60 * 60 * 1000 }, nowMs) === false);
+  check('画面: 入力途中・別チャット中でも止める条件が無い',
+    !appSrc.includes('autoOpenBusy'));
+  check('画面: 失敗したら次の確認で開き直す（pending再試行）',
+    appSrc.includes('retryPendingAutoOpen'));
+  check('画面: 新しい版を検知して自動で読み直す',
+    appSrc.includes('checkAppVersion') && appSrc.includes('reloadForNewVersion'));
+  check('画面: Service WorkerのURLに版が付く',
+    appSrc.includes("'sw.js?v=' + APP_TAB"));
+
   console.log('[管理画面]');
   async function adminLogin(pw) {
     const r = await fetch(base + '/admin/login', {
