@@ -3,10 +3,10 @@
  * HTMLは最新を優先しつつ、遅い回線では一定時間でキャッシュ表示に切り替えます。
  * チャットの内容（/api/）はキャッシュしません（QR・アイコン画像は除く）。
  */
-const CACHE = 'winnie-shell-v68';
+const CACHE = 'winnie-shell-v69';
 const SHELL = [
-  './style.css?v=20261213-tab68',
-  './app.js?v=20261213-tab68',
+  './style.css?v=20261213-tab69',
+  './app.js?v=20261213-tab69',
   './manifest.json',
   './splash-828.webp?v=29',
   './icons/icon-192.webp?v=29',
