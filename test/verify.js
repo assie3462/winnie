@@ -1,0 +1,205 @@
+'use strict';
+/* Winnie. Render+Neon版 検証（pg-mem = Postgres互換のメモリ内DBで実行）
+   実Postgresではない点に注意。2クライアント会話・認証・制限・管理画面を確認する。 */
+process.env.ADMIN_PASSWORD = 'test-admin-pass';
+const { newDb } = require('pg-mem');
+const { createApp } = require('../server.js');
+
+let pass = 0, fail = 0;
+function check(name, cond, extra) {
+  if (cond) { pass++; console.log(`  ○ ${name}`); }
+  else { fail++; console.log(`  × ${name}${extra ? ' — ' + extra : ''}`); }
+}
+
+async function main() {
+  const db = newDb();
+  const { Pool } = db.adapters.createPg();
+  const pool = new Pool();
+  const { app, initSchema, cleanup } = createApp(pool);
+  await initSchema();
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  async function call(client, method, path, body) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (client) {
+      headers['x-device-id'] = client.deviceId;
+      if (client.token) headers['x-device-token'] = client.token;
+    }
+    const r = await fetch(base + path, {
+      method, headers, body: body ? JSON.stringify(body) : undefined, redirect: 'manual',
+    });
+    const text = await r.text();
+    let json = null; try { json = JSON.parse(text); } catch {}
+    if (client && json && json.deviceToken) client.token = json.deviceToken;
+    return { status: r.status, json, text, headers: r.headers };
+  }
+  const A = { deviceId: 'device-aaaa-0001', token: null };
+  const B = { deviceId: 'device-bbbb-0002', token: null };
+  const C = { deviceId: 'device-cccc-0003', token: null };
+
+  console.log('[基本・ヘッダー]');
+  let r = await call(null, 'GET', '/healthz');
+  check('healthz 200', r.status === 200 && r.json.ok === true);
+  check('X-Content-Type-Options', r.headers.get('x-content-type-options') === 'nosniff');
+  check('X-Frame-Options DENY', r.headers.get('x-frame-options') === 'DENY');
+  check('Permissions-Policy', (r.headers.get('permissions-policy') || '').includes('camera=()'));
+  check('CSP あり', (r.headers.get('content-security-policy') || '').includes("default-src 'self'"));
+  r = await call(null, 'GET', '/');
+  check('トップページ 200', r.status === 200 && r.text.includes('Winnie.'));
+
+  console.log('[認証]');
+  r = await call(A, 'POST', '/api/profile', {});
+  check('新規プロフィール＋トークン発行', r.status === 200 && !!A.token && /^名無しさん_\d{4}$/.test(r.json.anonId));
+  check('APIはno-store', (r.headers.get('cache-control') || '').includes('no-store'));
+  const savedToken = A.token;
+  A.token = 'wrong-token';
+  r = await call(A, 'POST', '/api/profile', {});
+  check('誤トークンは401', r.status === 401);
+  A.token = null;
+  r = await call(A, 'POST', '/api/profile', {});
+  check('トークン無しは401（旧形式扱いにならない）', r.status === 401);
+  A.token = savedToken;
+  r = await call(A, 'POST', '/api/profile/token/reissue', {});
+  check('トークン再発行', r.status === 200 && A.token && A.token !== savedToken);
+  const newToken = A.token; A.token = savedToken;
+  r = await call(A, 'POST', '/api/profile', {});
+  check('旧トークンは再発行後401', r.status === 401);
+  A.token = newToken;
+  // 旧形式プロフィール（token_hash NULL）は端末IDだけでは入れない
+  await pool.query(
+    `INSERT INTO winnie.profiles (device_id, anon_id, public_id, created_at) VALUES ('legacy-device-99','名無しさん_9999','legacyPublicId1',$1)`,
+    [Date.now()]);
+  r = await call({ deviceId: 'legacy-device-99', token: null }, 'POST', '/api/profile', {});
+  check('旧形式プロフィールは401でトークン未発行', r.status === 401 && !(r.json && r.json.deviceToken));
+
+  console.log('[2クライアント会話：りんりんルーム]');
+  r = await call(B, 'POST', '/api/profile', {});
+  check('Bのプロフィール発行', r.status === 200 && !!B.token);
+  r = await call(A, 'POST', '/api/rinrin/create', {});
+  check('Aがルーム作成', r.status === 200 && r.json.roomId && r.json.code);
+  const roomId = r.json.roomId, code = r.json.code;
+  r = await call(B, 'POST', '/api/rinrin/join', { code });
+  check('Bがコードで入室', r.status === 200 && r.json.roomId === roomId);
+  r = await call(C, 'POST', '/api/profile', {});
+  r = await call(C, 'POST', '/api/rinrin/join', { code });
+  check('3人目は満員で403', r.status === 403);
+  r = await call(A, 'POST', '/api/messages', { type: 'room', id: String(roomId), body: 'こんにちは、Bさん' });
+  check('Aが送信', r.status === 200 && !!r.json.id);
+  r = await call(B, 'GET', `/api/messages?type=room&id=${roomId}`);
+  check('BがAのメッセージを受信', r.status === 200 && r.json.messages.some((m) => m.body === 'こんにちは、Bさん' && !m.mine));
+  r = await call(B, 'POST', '/api/messages', { type: 'room', id: String(roomId), body: '届いてます！' });
+  check('Bが返信', r.status === 200);
+  r = await call(A, 'GET', `/api/messages?type=room&id=${roomId}`);
+  check('AがBの返信を受信（双方向会話成立）', r.status === 200 && r.json.messages.some((m) => m.body === '届いてます！' && !m.mine));
+  r = await call(C, 'GET', `/api/messages?type=room&id=${roomId}`);
+  check('部外者Cは読めない403', r.status === 403);
+
+  console.log('[QR交換・ろんろん／れんれん]');
+  const aPub = (await call(A, 'GET', '/api/qr/mine')).json.publicId;
+  const bPub = (await call(B, 'GET', '/api/qr/mine')).json.publicId;
+  r = await call(A, 'POST', '/api/qr/scan', { payload: `WINNIE:${bPub}` });
+  check('片方向スキャンは未成立', r.status === 200 && r.json.established === false);
+  r = await call(A, 'POST', '/api/messages', { type: 'pair', id: bPub, body: 'まだ送れないはず' });
+  check('未成立ペアへは403', r.status === 403);
+  r = await call(B, 'POST', '/api/qr/scan', { payload: `WINNIE:${aPub}` });
+  check('双方向で交換成立', r.status === 200 && r.json.established === true);
+  r = await call(A, 'POST', '/api/messages', { type: 'pair', id: bPub, body: 'ろんろん、こんにちは' });
+  check('成立後はペア送信OK', r.status === 200);
+  r = await call(B, 'GET', `/api/messages?type=pair&id=${aPub}`);
+  check('相手側でも同じ会話が見える', r.status === 200 && r.json.messages.some((m) => m.body === 'ろんろん、こんにちは'));
+  r = await call(A, 'POST', '/api/groups/create', { name: 'テストグループ' });
+  const gid = r.json.groupId;
+  check('グループ作成', r.status === 200 && !!gid);
+  r = await call(A, 'POST', '/api/groups/invite', { groupId: gid, publicId: bPub });
+  check('交換済み相手を招待OK', r.status === 200);
+  const cPub = (await call(C, 'GET', '/api/qr/mine')).json.publicId;
+  r = await call(A, 'POST', '/api/groups/invite', { groupId: gid, publicId: cPub });
+  check('未交換の相手は招待403', r.status === 403);
+
+  console.log('[るんるん・らんらん・掲示板]');
+  const D = { deviceId: 'device-dddd-0004', token: null };
+  const E = { deviceId: 'device-eeee-0005', token: null };
+  await call(D, 'POST', '/api/profile', {});
+  await call(E, 'POST', '/api/profile', {});
+  r = await call(D, 'POST', '/api/runrun/start', {});
+  check('るんるん待機', r.status === 200 && r.json.status === 'waiting' && /^名無しさん_\d{4}$/.test(r.json.fixedId));
+  r = await call(E, 'POST', '/api/runrun/start', {});
+  check('るんるんマッチ成立', r.status === 200 && r.json.status === 'matched' && !!r.json.matchId);
+  r = await call(A, 'GET', '/api/messages?type=ranran&id=main');
+  check('らんらん未ログインは403', r.status === 403);
+  r = await call(A, 'POST', '/api/ranran/login', { provider: 'Google', externalId: 'dummy-ext-id' });
+  check('らんらんログイン（試作）', r.status === 200);
+  r = await call(A, 'POST', '/api/board/threads', { category: '雑談', title: 'テストスレッド' });
+  check('掲示板スレッド作成', r.status === 200 && !!r.json.threadId);
+  const tid = r.json.threadId;
+  r = await call(B, 'POST', '/api/messages', { type: 'thread', id: String(tid), body: '返信テスト' });
+  check('掲示板へ返信', r.status === 200);
+
+  console.log('[通報・ブロック・アイコン]');
+  r = await call(B, 'POST', '/api/messages', { type: 'thread', id: String(tid), body: '通報対象' });
+  const targetId = r.json.id;
+  for (const u of [A, C, D]) await call(u, 'POST', '/api/report', { messageId: targetId });
+  r = await call(A, 'GET', `/api/messages?type=thread&id=${tid}`);
+  const hiddenMsg = r.json.messages.find((m) => m.id === targetId);
+  check('3人通報で自動非表示（本文はDBに残る）', !!hiddenMsg && hiddenMsg.hidden === true && hiddenMsg.body === null);
+  const png1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  r = await call(A, 'POST', '/api/profile/icon', { dataUrl: png1x1 });
+  check('アイコン登録（DB保存）', r.status === 200 && r.json.hasIcon === true);
+  const iconRes = await fetch(base + r.json.iconUrl);
+  check('アイコン配信', iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/png'));
+  r = await call(A, 'DELETE', '/api/profile/icon');
+  check('アイコン削除', r.status === 200 && r.json.hasIcon === false);
+
+  console.log('[レート制限]');
+  const F = { deviceId: 'device-ffff-0006', token: null };
+  await call(F, 'POST', '/api/profile', {});
+  await call(F, 'POST', '/api/ranran/login', { provider: 'X', externalId: 'f-ext' });
+  let okCount = 0, lastStatus = 0;
+  for (let i = 0; i < 11; i++) {
+    const rr = await call(F, 'POST', '/api/messages', { type: 'ranran', id: 'main', body: `連投${i}` });
+    if (rr.status === 200) okCount++;
+    lastStatus = rr.status;
+  }
+  check('1分10件まで許可・11件目は429', okCount === 10 && lastStatus === 429, `ok=${okCount} last=${lastStatus}`);
+
+  console.log('[管理画面]');
+  async function adminLogin(pw) {
+    const r = await fetch(base + '/admin/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'password=' + encodeURIComponent(pw), redirect: 'manual',
+    });
+    return { status: r.status, cookie: r.headers.get('set-cookie') || '' };
+  }
+  let login = await adminLogin('wrong');
+  check('管理ログイン誤パスワード401', login.status === 401);
+  for (let i = 0; i < 4; i++) login = await adminLogin('wrong');
+  login = await adminLogin('test-admin-pass');
+  check('5回失敗でロック（正パスワードでも429）', login.status === 429, `status=${login.status}`);
+  await pool.query(`UPDATE winnie.admin_login_fails SET locked_until = 0`);
+  login = await adminLogin('test-admin-pass');
+  check('ロック解除後はログイン成功＋Cookie属性', login.status === 302 &&
+    login.cookie.includes('HttpOnly') && login.cookie.includes('SameSite=Strict') && login.cookie.includes('Max-Age=604800'));
+  const cookie = login.cookie.split(';')[0];
+  r = await fetch(base + '/admin/api/reports', { headers: { cookie } }).then(async (x) => ({ status: x.status, json: await x.json() }));
+  check('通報一覧に非表示投稿が出る', r.status === 200 && r.json.messages.some((m) => m.id === targetId && m.hidden && m.body === '通報対象'));
+  const adminHtml = await (await fetch(base + '/admin', { headers: { cookie } })).text();
+  check('管理画面HTML（外部JS/CSS参照）', adminHtml.includes('/admin-app.js') && adminHtml.includes('/admin-style.css'));
+  const cspRes = await fetch(base + '/admin', { headers: { cookie } });
+  check('管理CSPにunsafe-inlineなし', !(cspRes.headers.get('content-security-policy') || '').includes('unsafe-inline'));
+
+  console.log('[掃除・スキーマ分離]');
+  await pool.query(`UPDATE winnie.rooms SET expires_at = $1 WHERE id = $2`, [Date.now() - 1000, roomId]);
+  await cleanup();
+  r = await call(A, 'GET', '/api/rinrin/mine');
+  check('期限切れルームは掃除される', r.status === 200 && !r.json.rooms.some((x) => x.roomId === roomId));
+  let publicHasProfiles = true;
+  try { await pool.query(`SELECT * FROM public.profiles LIMIT 1`); } catch { publicHasProfiles = false; }
+  const inWinnie = await pool.query(`SELECT COUNT(*)::int AS c FROM winnie.profiles`);
+  check('テーブルは winnie スキーマのみ（publicに無し）', !publicHasProfiles && inWinnie.rows[0].c > 0);
+
+  server.close();
+  console.log(`\n結果: ${pass} ○ / ${fail} ×`);
+  process.exit(fail ? 1 : 0);
+}
+main().catch((e) => { console.error(e); process.exit(1); });
