@@ -522,7 +522,7 @@ async function loadBlocks() {
 
 /* ---------- ホームのルームカード ---------- */
 const ROOM_CARDS = [
-  ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームだよ。コードかQRコードで招待できるよ。'],
+  ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームだよ。<br>コードかQRコードで招待できるよ。'],
   ['renren', 'れんれんルーム', 'コードが合ったら入れるグループだよ。'],
   ['runrun', 'るんるんルーム', '前に話した人を優先して探す1対1だよ。名前は固定だよ。'],
   ['ranran', 'らんらんルーム', 'SNSでログインした人だけが入れるよ。'],
@@ -1625,6 +1625,7 @@ function tryAutoOpen(ev, force) {
   openFromNotice(ev);
   if (!autoOpenVisible(ev)) throw new Error('auto-open not visible');
   pendingAutoOpen = null;
+  if (pendingNoticeEv && pendingNoticeEv.id === ev.id) setNoticeBadge(null);
   if (ev.id != null) store.set('winnie_opened_event', String(ev.id));
   return true;
 }
@@ -1637,6 +1638,21 @@ function retryPendingAutoOpen() {
   } catch {}
   pendingAutoOpen = ev; // 失敗したら次の確認でまた開く
 }
+/* ヘッダーの【通知あり】：まだ開いていない通知がある時だけ、♡と閉じるの間に出す。
+ * タップしたらその通知のチャットがすぐ開く。開いたら／閉じたら消える。 */
+let pendingNoticeEv = null;
+function setNoticeBadge(ev) {
+  pendingNoticeEv = ev || null;
+  const b = $('#noticeBadge');
+  if (b) b.classList.toggle('hidden', !pendingNoticeEv);
+}
+$('#noticeBadge').addEventListener('click', () => {
+  const ev = pendingNoticeEv;
+  setNoticeBadge(null);
+  if (!ev) return;
+  prepareAutoOpenSurface();
+  openFromNotice(ev);
+});
 function showNotice(ev) {
   const text = noticeText(ev);
   /* ろんろん／れんれんは、まず自動でチャット画面へ（通知オフでも切り替える） */
@@ -1651,6 +1667,7 @@ function showNotice(ev) {
     return;
   }
   browserNotify(ev, text);
+  if (autoOpened && document.hidden) setNoticeBadge(ev);
   if (autoOpened && !document.hidden) {
     /* 切り替わったことが分かるよう、短いお知らせを出して自動で消す */
     const wrap0 = $('#notices');
@@ -1684,6 +1701,7 @@ function showNotice(ev) {
     setTimeout(() => box1.remove(), 6000);
     return;
   }
+  setNoticeBadge(ev);
   const wrap = $('#notices');
   while (wrap.children.length >= 3) wrap.firstChild.remove();
   const box = document.createElement('div');
@@ -1698,7 +1716,7 @@ function showNotice(ev) {
     const b = document.createElement('button');
     b.className = 'btn small' + (ghost ? ' ghost' : '');
     b.textContent = label;
-    b.addEventListener('click', (e) => { e.stopPropagation(); box.remove(); fn(); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); box.remove(); setNoticeBadge(null); fn(); });
     row.appendChild(b);
   };
   if (ev.type === 'exchange') {
@@ -1710,7 +1728,7 @@ function showNotice(ev) {
   /* バー自体をタップしても、すぐにチャットが開きます */
   if (ev.type === 'talk' || ev.type === 'message' || ev.type === 'group_invite' || ev.type === 'group_join' || ev.type === 'rinrin_join') {
     box.classList.add('tappable');
-    box.addEventListener('click', () => { box.remove(); openFromNotice(ev); });
+    box.addEventListener('click', () => { box.remove(); setNoticeBadge(null); openFromNotice(ev); });
   }
   box.appendChild(row);
   wrap.appendChild(box);

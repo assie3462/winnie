@@ -98,6 +98,17 @@ h2 {
 }
 .logo { font-size: 26px; font-weight: 800; font-style: italic; color: var(--green-deep); letter-spacing: 0.5px; }
 .logo::after { content: " ♡"; color: var(--peach); font-style: normal; }
+/* ♡と閉じるボタンの間の【通知あり】（通知がある時だけ出る。タップでそのチャットへ） */
+.notice-badge {
+  flex: none; min-height: 44px; padding: 6px 8px; margin: 0 4px;
+  background: none; border: none; cursor: pointer;
+  color: var(--peach); font-size: 15px; font-weight: 800; letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+@media (max-width: 699px) {
+  .notice-badge { font-size: 14px; padding: 6px 2px; margin: 0 2px; }
+  .logo { font-size: 24px; }
+}
 
 main {
   flex: 1 1 auto; min-height: 0; width: 100%; max-width: 760px; margin: 0 auto;
@@ -566,4 +577,12 @@ img, video { max-width: 100%; }
 .voice-seconds { font-size: 14px; opacity: 0.85; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .voice-call-btn.in-call, .voice-bars.playing i { animation: none; }
+}
+
+/* 【通知あり】が出てもスマホのヘッダーが崩れないよう最後に調整 */
+@media (max-width: 699px) {
+  .topbar { gap: 4px; }
+  .logo { font-size: 24px; white-space: nowrap; }
+  .notice-badge { font-size: 14px; padding: 6px 2px; margin: 0; }
+  #closeBtn { flex: none; padding: 10px 14px; }
 }

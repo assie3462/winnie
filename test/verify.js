@@ -407,7 +407,7 @@ async function main() {
     r.status === 200 && r.json.events.some((e) => e.type === 'group_invite' && String(e.refId) === String(gid2)) &&
     typeof r.json.latestEventId === 'number');
   r = await call(null, 'GET', '/healthz');
-  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab57');
+  check('healthzに画面の版が入る（旧キャッシュ検知用）', r.json.version === 'tab58');
 
   /* 画面側ロジック（app.jsから関数を取り出して実行） */
   const fs = require('fs');
@@ -613,7 +613,17 @@ async function main() {
     && appSrc.includes('openNoticeFromHash'));
   const swSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   check('画面: ブラウザ通知タップで画面を前に出して開く（SW）',
-    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v57'));
+    swSrc.includes('notificationclick') && swSrc.includes('winnie-shell-v58'));
+  const indexSrc = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  check('画面: ヘッダーに【通知あり】（♡と閉じるの間・通知がある時だけ・タップで開く）',
+    indexSrc.indexOf('class="logo"') < indexSrc.indexOf('id="noticeBadge"')
+    && indexSrc.indexOf('id="noticeBadge"') < indexSrc.indexOf('id="closeBtn"')
+    && indexSrc.includes('【通知あり】') && indexSrc.includes('notice-badge hidden')
+    && appSrc.includes('function setNoticeBadge') && appSrc.includes("$('#noticeBadge').addEventListener('click'")
+    && appSrc.includes('setNoticeBadge(ev)') && appSrc.includes('setNoticeBadge(null)')
+    && appSrc.includes('使い捨ての1対1ルームだよ。<br>コードかQRコードで招待できるよ。')
+    && indexSrc.includes('<p class="note">使い捨ての1対1ルームだよ。<br>コードかQRコードで招待できるよ。</p>')
+    && indexSrc.includes('「りんりん」は使い捨ての1対1ルームだよ。コードかQRコードで招待できるよ。'));
 
 console.log('[スマホ通知（Web Push）]');
   const P1 = { deviceId: 'device-push-001', token: null };
