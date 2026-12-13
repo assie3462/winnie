@@ -331,7 +331,7 @@ function createApp(pool) {
       return res.status(401).json({ error: 'この端末の情報は古い形式のため、そのままでは使えません。お手数ですが、はじめから登録し直してください。' });
     } else {
       if (!tokenMatches(req.header('x-device-token'), existing.token_hash)) {
-        return res.status(401).json({ error: '端末の確認ができませんでした。ページを読み直して、もう一度お試しください。' });
+        return res.status(401).json({ error: '端末の確認ができませんでした。ページを読み直して、もう一度お試しください。', code: 'device_auth' });
       }
       req.profile = existing;
     }

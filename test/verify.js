@@ -55,7 +55,7 @@ async function main() {
   const savedToken = A.token;
   A.token = 'wrong-token';
   r = await call(A, 'POST', '/api/profile', {});
-  check('誤トークンは401', r.status === 401);
+  check('誤トークンは401＋復旧用コード', r.status === 401 && r.json.code === 'device_auth');
   A.token = null;
   r = await call(A, 'POST', '/api/profile', {});
   check('トークン無しは401（旧形式扱いにならない）', r.status === 401);

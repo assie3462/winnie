@@ -2,15 +2,35 @@
 /* Winnie. 画面の動作 */
 const $ = (s) => document.querySelector(s);
 
-/* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン） */
-let deviceId = localStorage.getItem('winnie_device');
-if (!deviceId) {
-  deviceId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
-  localStorage.setItem('winnie_device', deviceId);
+/* 端末ID（この端末だけが知る値）と、サーバーから発行される確認用の合言葉（トークン）。
+   Safariのプライベートブラウズ等で保存できない場合も、画面が止まらないよう
+   メモリ上に控えるフォールバック付きで読み書きします。 */
+const memoryStore = {};
+const store = {
+  get(key) {
+    try { return localStorage.getItem(key) ?? memoryStore[key] ?? null; }
+    catch { return memoryStore[key] ?? null; }
+  },
+  set(key, value) {
+    memoryStore[key] = value;
+    try { localStorage.setItem(key, value); } catch {}
+  },
+  remove(key) {
+    delete memoryStore[key];
+    try { localStorage.removeItem(key); } catch {}
+  },
+};
+function newDeviceId() {
+  return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
 }
-let deviceToken = localStorage.getItem('winnie_token') || '';
+let deviceId = store.get('winnie_device');
+if (!deviceId) {
+  deviceId = newDeviceId();
+  store.set('winnie_device', deviceId);
+}
+let deviceToken = store.get('winnie_token') || '';
 
-async function api(path, opts = {}) {
+async function api(path, opts = {}, retried = false) {
   const headers = { 'Content-Type': 'application/json', 'x-device-id': deviceId };
   if (deviceToken) headers['x-device-token'] = deviceToken;
   const res = await fetch(path, {
@@ -21,9 +41,23 @@ async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (data && data.deviceToken) {
     deviceToken = data.deviceToken;
-    localStorage.setItem('winnie_token', deviceToken);
+    store.set('winnie_token', deviceToken);
   }
-  if (!res.ok) throw new Error(data.error || 'うまくいきませんでした。');
+  if (!res.ok) {
+    /* 合言葉が合わない（保存できなかった／古くなった）場合は行き止まりにせず、
+       新しい端末として登録し直して、同じ操作を1回だけやり直します。
+       401の操作はサーバーで実行されていないので、二重送信にはなりません。 */
+    if (res.status === 401 && data.code === 'device_auth' && !retried) {
+      deviceId = newDeviceId();
+      deviceToken = '';
+      store.set('winnie_device', deviceId);
+      store.remove('winnie_token');
+      const result = await api(path, opts, true);
+      loadProfile().catch(() => {});
+      return result;
+    }
+    throw new Error(data.error || 'うまくいきませんでした。');
+  }
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', body: body || {} });
@@ -115,7 +149,7 @@ for (const id of ['#myQr', '#rinrinQr']) {
   });
   img.addEventListener('load', () => { delete img.dataset.retried; });
 }
-const DEFAULT_ICON = 'icons/icon-192.webp?v=27';
+const DEFAULT_ICON = 'icons/icon-192.webp?v=28';
 async function loadProfile() {
   myProfile = await post('/api/profile');
   renderProfile();
