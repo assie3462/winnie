@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" href="splash.jpg" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab24">
+<link rel="stylesheet" href="style.css?v=20261213-tab25">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -201,7 +201,10 @@
     <h2>ろんろんルーム</h2>
     <p class="note">コードが一致した方と、1対1でお話しできます。コードの読み取りはホームから行ってください。</p>
     <div class="card">
-      <div class="profile-label">交換が成立した方</div>
+      <div class="row wrap pair-head">
+        <div class="profile-label">交換が成立した方</div>
+        <button id="pairRefresh" class="btn ghost small" type="button">更新</button>
+      </div>
       <div id="pairList"></div>
     </div>
     <div id="ronronChat"></div>
@@ -248,6 +251,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab24"></script>
+<script src="app.js?v=20261213-tab25"></script>
 </body>
 </html>

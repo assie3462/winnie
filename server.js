@@ -555,7 +555,7 @@ function createApp(pool) {
     });
   }));
   app.get('/api/pairs', h(async (req, res) => {
-    const rows = await q(`SELECT target_public FROM ${T('qr_scans')} WHERE scanner = $1`, [req.deviceId]);
+    const rows = await q(`SELECT target_public FROM ${T('qr_scans')} WHERE scanner = $1 ORDER BY created_at DESC`, [req.deviceId]);
     const out = [];
     for (const r of rows) {
       const p = await one(`SELECT * FROM ${T('profiles')} WHERE public_id = $1`, [r.target_public]);

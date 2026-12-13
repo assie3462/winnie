@@ -847,7 +847,7 @@ async function loadPairs() {
       wrap.innerHTML = '<div class="small-note">まだコードが一致した方はいません。ホームでお相手のコードを読み取ってください。</div>';
       return;
     }
-    r.pairs.forEach((p) => {
+    r.pairs.slice(0, 3).forEach((p) => {
       const d = document.createElement('div');
       d.className = 'pair-item row wrap';
       const name = document.createElement('span');
@@ -861,6 +861,14 @@ async function loadPairs() {
     });
   } catch {}
 }
+
+$('#pairRefresh').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '更新中…';
+  try { await loadPairs(); } finally { btn.disabled = false; btn.textContent = '更新'; }
+});
 
 /* ---------- 名無しさんルーム（掲示板） ---------- */
 let boardMetaLoaded = false;

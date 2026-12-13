@@ -148,6 +148,7 @@ main {
   box-shadow: var(--shadow);
 }
 .profile-label { font-size: 13px; color: var(--muted); font-weight: 700; }
+.pair-head { justify-content: space-between; margin-top: 0; }
 .profile-text { min-width: 0; }
 .profile-name { font-size: 20px; font-weight: 800; color: var(--green-deep); overflow-wrap: anywhere; }
 
