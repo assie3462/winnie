@@ -2,12 +2,12 @@
  * HTML/CSS/JSはネットワーク優先で取得し、再読み込み1回で最新版を表示します。
  * 画像だけキャッシュ優先、チャットの内容（/api/）はキャッシュしません。
  */
-const CACHE = 'winnie-shell-v22';
+const CACHE = 'winnie-shell-v23';
 const SHELL = [
   './',
   './index.html',
-  './style.css?v=20261213-tab22',
-  './app.js?v=20261213-tab22',
+  './style.css?v=20261213-tab23',
+  './app.js?v=20261213-tab23',
   './manifest.json',
   './splash.jpg',
   './icons/icon-192.png',

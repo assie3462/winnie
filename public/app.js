@@ -100,6 +100,7 @@ function showView(v) {
   if (v === 'ronron') loadPairs();
   if (v === 'board') { loadBoardMetaOnce(); loadThreads(); }
   if (v === 'ranran') loadRanran();
+  if (v === 'runrun') loadRunrunHistory();
   $('#main').scrollTop = 0;
 }
 
@@ -374,7 +375,7 @@ async function loadBlocks() {
 const ROOM_CARDS = [
   ['rinrin', 'りんりんルーム', '使い捨ての1対1ルームです。コードかQRコードで招待できます。'],
   ['renren', 'れんれんルーム', 'コードが一致したら入れるグループです。'],
-  ['runrun', 'るんるんルーム', '知らない方とランダムに1対1でお話しします。名前は固定です。'],
+  ['runrun', 'るんるんルーム', '前に話した人を優先して探す1対1です。名前は固定です。'],
   ['ranran', 'らんらんルーム', 'SNSでログイン認証を完了された方だけが入れます。'],
   ['ronron', 'ろんろんルーム', 'コードが一致した方と1対1でお話しできます。'],
   ['board', '名無しさんルーム', '匿名の掲示板です。'],
@@ -707,31 +708,65 @@ async function loadGroups() {
 /* ---------- るんるんルーム ---------- */
 let runrunMatchId = null;
 let runrunPoll = null;
-$('#runrunStart').addEventListener('click', startRunrun);
-async function startRunrun() {
+let runrunPartnerId = null;
+let runrunOpts = {};
+$('#runrunStart').addEventListener('click', () => startRunrun({}));
+async function loadRunrunHistory() {
+  const wrap = $('#runrunHistory');
   try {
-    const r = await post('/api/runrun/start');
+    const r = await api('/api/runrun/history');
+    wrap.innerHTML = '';
+    if (!r.history.length) return;
+    const head = document.createElement('div');
+    head.className = 'profile-label';
+    head.textContent = '前に話した人';
+    wrap.appendChild(head);
+    r.history.forEach((h) => {
+      const row = document.createElement('div');
+      row.className = 'row wrap';
+      const name = document.createElement('span');
+      name.textContent = h.fixedId + (h.waiting ? '（今、探しています）' : '');
+      const b = document.createElement('button');
+      b.className = 'btn ghost';
+      b.textContent = 'この人を探す';
+      b.addEventListener('click', () => startRunrun({ preferId: h.fixedId }));
+      row.append(name, b);
+      wrap.appendChild(row);
+    });
+    const clear = document.createElement('button');
+    clear.className = 'btn ghost';
+    clear.textContent = 'るんるんの履歴を消す';
+    clear.addEventListener('click', async () => {
+      try { await post('/api/runrun/history/clear'); loadRunrunHistory(); } catch (e) { alert(e.message); }
+    });
+    wrap.appendChild(clear);
+  } catch {}
+}
+function runrunMatched(r) {
+  runrunMatchId = r.matchId;
+  runrunPartnerId = r.partnerId || null;
+  $('#runrunStatus').textContent = r.fromHistory
+    ? '前に話した方とつながりました。' : 'お相手が見つかりました。';
+  $('#runrunNext').classList.remove('hidden');
+  $('#runrunEnd').classList.remove('hidden');
+  createChat($('#runrunChat'), 'match', String(r.matchId), 'るんるんルーム');
+  clearInterval(runrunPoll);
+}
+async function startRunrun(opts) {
+  runrunOpts = opts || {};
+  try {
+    const r = await post('/api/runrun/start', runrunOpts);
     $('#runrunFixed').textContent = r.fixedId;
     if (r.status === 'matched') {
-      runrunMatchId = r.matchId;
-      $('#runrunStatus').textContent = 'お相手が見つかりました。';
-      $('#runrunNext').classList.remove('hidden');
-      $('#runrunEnd').classList.remove('hidden');
-      createChat($('#runrunChat'), 'match', String(r.matchId), 'るんるんルーム');
-      clearInterval(runrunPoll);
+      runrunMatched(r);
     } else {
-      $('#runrunStatus').textContent = 'お相手を探しています…';
+      $('#runrunStatus').textContent = runrunOpts.preferId
+        ? 'その方を探しています。来たらつながります…' : 'お相手を探しています…';
       $('#runrunEnd').classList.remove('hidden');
       clearInterval(runrunPoll);
       runrunPoll = setInterval(async () => {
-        const rr = await post('/api/runrun/start').catch(() => null);
-        if (rr && rr.status === 'matched') {
-          clearInterval(runrunPoll);
-          runrunMatchId = rr.matchId;
-          $('#runrunStatus').textContent = 'お相手が見つかりました。';
-          $('#runrunNext').classList.remove('hidden');
-          createChat($('#runrunChat'), 'match', String(rr.matchId), 'るんるんルーム');
-        }
+        const rr = await post('/api/runrun/start', runrunOpts).catch(() => null);
+        if (rr && rr.status === 'matched') runrunMatched(rr);
       }, 2000);
     }
   } catch (e) { alert(e.message); }
@@ -744,15 +779,18 @@ async function stopRunrun() {
   $('#runrunEnd').classList.add('hidden');
   $('#runrunStatus').textContent = '';
   runrunMatchId = null;
+  loadRunrunHistory();
 }
 $('#runrunEnd').addEventListener('click', async () => {
   try { await post('/api/runrun/end'); } catch {}
+  runrunPartnerId = null;
   stopRunrun();
 });
 $('#runrunNext').addEventListener('click', async () => {
+  const excludeId = runrunPartnerId;
   try { await post('/api/runrun/next'); } catch {}
   await stopRunrun();
-  startRunrun();
+  startRunrun(excludeId ? { excludeId } : {});
 });
 
 /* ---------- らんらんルーム ---------- */

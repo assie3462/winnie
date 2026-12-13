@@ -73,7 +73,18 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.matches (
 );
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.match_queue (
   device_id TEXT PRIMARY KEY,
-  created_at BIGINT NOT NULL
+  created_at BIGINT NOT NULL,
+  prefer_device TEXT,
+  exclude_device TEXT
+);
+ALTER TABLE ${SCHEMA}.match_queue ADD COLUMN IF NOT EXISTS prefer_device TEXT;
+ALTER TABLE ${SCHEMA}.match_queue ADD COLUMN IF NOT EXISTS exclude_device TEXT;
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.match_history (
+  device_low TEXT NOT NULL,
+  device_high TEXT NOT NULL,
+  last_at BIGINT NOT NULL,
+  times INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (device_low, device_high)
 );
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.sns_accounts (
   device_id TEXT PRIMARY KEY,
@@ -637,23 +648,132 @@ function createApp(pool) {
     }
     return (await getProfile(deviceId)).runrun_id;
   }
+  /* 全ルームの利用履歴から「話したことのある相手」を集める。
+     るんるん(matches/match_history)・りんりん(room_members)・れんれん(group_members)
+     ・ろんろん(qr_scans)・らんらん/名無しさん(同じ場所への書き込み) が対象。
+     1対1の履歴を重く、掲示板等での同席を軽く扱い、最近の相手を優先する。 */
+  async function historyPartners(deviceId) {
+    const map = new Map();
+    const add = (other, lastAt, weight) => {
+      if (!other || other === deviceId) return;
+      const cur = map.get(other) || { lastAt: 0, weight: 0 };
+      cur.lastAt = Math.max(cur.lastAt, Number(lastAt) || 0);
+      cur.weight = Math.max(cur.weight, weight);
+      map.set(other, cur);
+    };
+    for (const r of await q(
+      `SELECT device_a, device_b, created_at FROM ${T('matches')} WHERE device_a = $1 OR device_b = $1`, [deviceId]))
+      add(r.device_a === deviceId ? r.device_b : r.device_a, r.created_at, 4);
+    for (const r of await q(
+      `SELECT device_low, device_high, last_at FROM ${T('match_history')} WHERE device_low = $1 OR device_high = $1`, [deviceId]))
+      add(r.device_low === deviceId ? r.device_high : r.device_low, r.last_at, 4);
+    for (const r of await q(
+      `SELECT rm2.device_id AS other, MAX(rm.created_at) AS last_at FROM ${T('room_members')} rm1
+       JOIN ${T('room_members')} rm2 ON rm2.room_id = rm1.room_id AND rm2.device_id <> rm1.device_id
+       JOIN ${T('rooms')} rm ON rm.id = rm1.room_id
+       WHERE rm1.device_id = $1 GROUP BY rm2.device_id`, [deviceId]))
+      add(r.other, r.last_at, 4);
+    for (const r of await q(
+      `SELECT gm2.device_id AS other, MAX(g.created_at) AS last_at FROM ${T('group_members')} gm1
+       JOIN ${T('group_members')} gm2 ON gm2.group_id = gm1.group_id AND gm2.device_id <> gm1.device_id
+       JOIN ${T('groups_tbl')} g ON g.id = gm1.group_id
+       WHERE gm1.device_id = $1 GROUP BY gm2.device_id`, [deviceId]))
+      add(r.other, r.last_at, 3);
+    for (const r of await q(
+      `SELECT p.device_id AS other, MAX(qs.created_at) AS last_at FROM ${T('qr_scans')} qs
+       JOIN ${T('profiles')} p ON p.public_id = qs.target_public
+       WHERE qs.scanner = $1 GROUP BY p.device_id`, [deviceId]))
+      add(r.other, r.last_at, 4);
+    for (const r of await q(
+      `SELECT qs.scanner AS other, MAX(qs.created_at) AS last_at FROM ${T('qr_scans')} qs
+       JOIN ${T('profiles')} p ON p.public_id = qs.target_public
+       WHERE p.device_id = $1 GROUP BY qs.scanner`, [deviceId]))
+      add(r.other, r.last_at, 4);
+    for (const r of await q(
+      `SELECT m2.sender AS other, MAX(m2.created_at) AS last_at FROM ${T('messages')} m1
+       JOIN ${T('messages')} m2 ON m2.channel_type = m1.channel_type AND m2.channel_id = m1.channel_id
+         AND m2.sender <> m1.sender AND m2.deleted = 0
+       WHERE m1.sender = $1 AND m1.deleted = 0
+         AND m1.channel_type IN ('ranran','thread','group','room','pair')
+       GROUP BY m2.sender`, [deviceId]))
+      add(r.other, r.last_at, 2);
+    return map;
+  }
+  async function recordMatchHistory(a, b) {
+    const [low, high] = a < b ? [a, b] : [b, a];
+    await q(`INSERT INTO ${T('match_history')} (device_low, device_high, last_at, times) VALUES ($1,$2,$3,1)
+             ON CONFLICT (device_low, device_high)
+             DO UPDATE SET last_at = EXCLUDED.last_at, times = ${T('match_history')}.times + 1`,
+      [low, high, now()]);
+  }
+  async function partnerFixedId(deviceId) {
+    const p = await getProfile(deviceId);
+    return p ? (p.runrun_id || p.anon_id) : null;
+  }
+  app.get('/api/runrun/history', h(async (req, res) => {
+    const hist = await historyPartners(req.deviceId);
+    const waiting = new Set((await q(`SELECT device_id FROM ${T('match_queue')}`)).map((r) => r.device_id));
+    const out = [];
+    for (const [other, info] of [...hist.entries()].sort((x, y) => y[1].weight - x[1].weight || y[1].lastAt - x[1].lastAt)) {
+      if (await mutuallyBlocked(req.deviceId, other)) continue;
+      out.push({ fixedId: await partnerFixedId(other), lastAt: info.lastAt, waiting: waiting.has(other) });
+      if (out.length >= 20) break;
+    }
+    res.json({ history: out });
+  }));
+  app.post('/api/runrun/history/clear', h(async (req, res) => {
+    await q(`DELETE FROM ${T('match_history')} WHERE device_low = $1 OR device_high = $1`, [req.deviceId]);
+    res.json({ ok: true });
+  }));
   app.post('/api/runrun/start', h(async (req, res) => {
     const fixed = await runrunFixedId(req.deviceId);
+    const body = req.body || {};
+    const resolveFixed = async (fid) => {
+      if (!fid) return null;
+      const p = await one(`SELECT device_id FROM ${T('profiles')} WHERE runrun_id = $1 OR anon_id = $1`, [String(fid)]);
+      return p ? p.device_id : null;
+    };
+    const preferDevice = await resolveFixed(body.preferId);
+    const excludeDevice = await resolveFixed(body.excludeId);
     const active = await one(
       `SELECT * FROM ${T('matches')} WHERE active = 1 AND (device_a = $1 OR device_b = $1) ORDER BY id DESC`, [req.deviceId]);
-    if (active) return res.json({ status: 'matched', matchId: active.id, fixedId: fixed });
-    await q(`DELETE FROM ${T('match_queue')} WHERE device_id = $1`, [req.deviceId]);
-    const waiting = await q(`SELECT * FROM ${T('match_queue')} ORDER BY created_at ASC`);
+    if (active) {
+      const other = active.device_a === req.deviceId ? active.device_b : active.device_a;
+      return res.json({ status: 'matched', matchId: active.id, fixedId: fixed, partnerId: await partnerFixedId(other) });
+    }
+    const hist = await historyPartners(req.deviceId);
+    const waiting = await q(`SELECT * FROM ${T('match_queue')} WHERE device_id <> $1 ORDER BY created_at ASC`, [req.deviceId]);
+    const rank = (w) => {
+      if (preferDevice && w.device_id === preferDevice) return 0;
+      if (w.prefer_device === req.deviceId) return 1;
+      const info = hist.get(w.device_id);
+      if (info) return 2 + (4 - info.weight);
+      return 10;
+    };
+    waiting.sort((x, y) =>
+      rank(x) - rank(y) ||
+      ((hist.get(y.device_id)?.lastAt || 0) - (hist.get(x.device_id)?.lastAt || 0)) ||
+      Number(x.created_at) - Number(y.created_at));
     for (const w of waiting) {
-      if (w.device_id === req.deviceId) continue;
+      if (excludeDevice && w.device_id === excludeDevice) continue;
+      if (w.exclude_device === req.deviceId) continue;
       if (await mutuallyBlocked(req.deviceId, w.device_id)) continue;
-      await q(`DELETE FROM ${T('match_queue')} WHERE device_id = $1`, [w.device_id]);
+      const taken = await q(`DELETE FROM ${T('match_queue')} WHERE device_id = $1 RETURNING device_id`, [w.device_id]);
+      if (!taken.length) continue;
+      await q(`DELETE FROM ${T('match_queue')} WHERE device_id = $1`, [req.deviceId]);
       const row = await one(`INSERT INTO ${T('matches')} (device_a, device_b, active, created_at) VALUES ($1,$2,1,$3) RETURNING id`,
         [w.device_id, req.deviceId, now()]);
-      return res.json({ status: 'matched', matchId: row.id, fixedId: fixed });
+      await recordMatchHistory(w.device_id, req.deviceId);
+      return res.json({
+        status: 'matched', matchId: row.id, fixedId: fixed,
+        partnerId: await partnerFixedId(w.device_id), fromHistory: hist.has(w.device_id),
+      });
     }
-    await q(`INSERT INTO ${T('match_queue')} (device_id, created_at) VALUES ($1,$2)
-             ON CONFLICT (device_id) DO NOTHING`, [req.deviceId, now()]);
+    await q(`INSERT INTO ${T('match_queue')} (device_id, created_at, prefer_device, exclude_device) VALUES ($1,$2,$3,$4)
+             ON CONFLICT (device_id) DO UPDATE SET
+               prefer_device = COALESCE(EXCLUDED.prefer_device, ${T('match_queue')}.prefer_device),
+               exclude_device = COALESCE(EXCLUDED.exclude_device, ${T('match_queue')}.exclude_device)`,
+      [req.deviceId, now(), preferDevice, excludeDevice]);
     res.json({ status: 'waiting', fixedId: fixed });
   }));
   async function endMatch(deviceId) {

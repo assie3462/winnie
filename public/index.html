@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" href="splash.jpg" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab22">
+<link rel="stylesheet" href="style.css?v=20261213-tab23">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -158,7 +158,7 @@
   <!-- るんるんルーム -->
   <section id="view-runrun" class="view hidden">
     <h2>るんるんルーム</h2>
-    <p class="note">知らない方とランダムに1対1でお話しします。このルームだけ、あなたの名前は固定のものになります。</p>
+    <p class="note">前に話した人を優先して探します。いないときは、知らない方とランダムに1対1でお話しします。会話の内容は残りません。このルームだけ、あなたの名前は固定のものになります。</p>
     <div class="card">
       <div class="row wrap">
         <span>あなたの固定の名前：<b id="runrunFixed">…</b></span>
@@ -169,6 +169,7 @@
         <button id="runrunEnd" class="btn ghost hidden">やめる</button>
       </div>
       <div id="runrunStatus" class="small-note"></div>
+      <div id="runrunHistory"></div>
     </div>
     <div id="runrunChat"></div>
   </section>
@@ -247,6 +248,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab22"></script>
+<script src="app.js?v=20261213-tab23"></script>
 </body>
 </html>
