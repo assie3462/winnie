@@ -171,6 +171,16 @@ CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_secrets (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.ip_rate_log (
+  ip TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  sent_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ip_rate_log ON ${SCHEMA}.ip_rate_log(ip, bucket, sent_at);
+CREATE TABLE IF NOT EXISTS ${SCHEMA}.admin_sessions (
+  token_hash TEXT PRIMARY KEY,
+  expires_at BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ${SCHEMA}.admin_login_fails (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -396,12 +406,39 @@ function createApp(pool) {
     } finally { client.release(); }
   }
 
+  /* IP単位の制限（端末IDを変えても制限がリセットされないようにする。v1.1.2） */
+  async function rateOkIp(req, bucket, limit, windowMs = 60000) {
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 100);
+    const t = now();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      let lockKey = 0;
+      for (const ch of `${ip}:${bucket}`) lockKey = ((lockKey * 31) + ch.charCodeAt(0)) | 0;
+      try { await client.query('SELECT pg_advisory_xact_lock($1::int)', [lockKey]); }
+      catch (e) { if (!/pg_advisory_xact_lock/.test(e.message || '')) throw e; }
+      await client.query(`DELETE FROM ${T('ip_rate_log')} WHERE ip = $1 AND bucket = $2 AND sent_at < $3`, [ip, bucket, t - windowMs]);
+      const r = await client.query(
+        `SELECT COUNT(*)::int AS c FROM ${T('ip_rate_log')} WHERE ip = $1 AND bucket = $2 AND sent_at >= $3`,
+        [ip, bucket, t - windowMs]);
+      if (r.rows[0].c >= limit) { await client.query('COMMIT'); return false; }
+      await client.query(`INSERT INTO ${T('ip_rate_log')} (ip, bucket, sent_at) VALUES ($1,$2,$3)`, [ip, bucket, t]);
+      await client.query('COMMIT');
+      return true;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw e;
+    } finally { client.release(); }
+  }
+
   /* ---------- 期限切れデータの掃除 ---------- */
   async function cleanup() {
     const t = now();
     await q(`DELETE FROM ${T('send_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('scan_log')} WHERE sent_at < $1`, [t - 60000]);
     await q(`DELETE FROM ${T('voice_log')} WHERE sent_at < $1`, [t - 60000]);
+    await q(`DELETE FROM ${T('ip_rate_log')} WHERE sent_at < $1`, [t - 60 * 60 * 1000]);
+    await q(`DELETE FROM ${T('admin_sessions')} WHERE expires_at < $1`, [t]);
     await q(`DELETE FROM ${T('events')} WHERE created_at < $1`, [t - 30 * DAY]);
     await q(`DELETE FROM ${T('push_subscriptions')} WHERE updated_at < $1`, [t - 180 * DAY]);
     /* 探すのをやめた人の待ち行列は消す（閉じた画面の相手とつながってしまう防止） */
@@ -448,7 +485,7 @@ function createApp(pool) {
   const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   app.get('/healthz', h(async (req, res) => {
-    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab76' }); }
+    try { await pool.query('SELECT 1'); res.json({ ok: true, version: 'tab77' }); }
     catch { res.status(503).json({ ok: false }); }
   }));
   /* 軽量化した画像（assets.js に埋め込み）を配信。版付きURLは長期キャッシュ。 */
@@ -485,6 +522,9 @@ function createApp(pool) {
     const existing = await getProfile(d);
     let issued = null;
     if (!existing) {
+      if (!(await rateOkIp(req, 'register', 200, 60 * 60 * 1000))) {
+        return res.status(429).json({ error: '登録が多すぎるよ。少し待ってからもう一度試してね。' });
+      }
       await ensureProfile(d);
       issued = await issueToken(d);
       req.profile = await getProfile(d);
@@ -956,7 +996,7 @@ function createApp(pool) {
 
   /* ---------- りんりんルーム ---------- */
   app.post('/api/rinrin/create', h(async (req, res) => {
-    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+    if (!(await rateOk(req.deviceId, 'scan_log', 10)) || !(await rateOkIp(req, 'scan', 120))) {
       return res.status(429).json({ error: '作りすぎだよ。少し待ってからもう一度試してね。' });
     }
     const code = randomCode(), t = now();
@@ -967,7 +1007,7 @@ function createApp(pool) {
   }));
   app.post('/api/rinrin/join', h(async (req, res) => {
     /* コードの総当たり対策：入室の試行は1分間に10回まで */
-    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+    if (!(await rateOk(req.deviceId, 'scan_log', 10)) || !(await rateOkIp(req, 'scan', 120))) {
       return res.status(429).json({ error: '試しすぎだよ。少し待ってからもう一度試してね。' });
     }
     const code = String((req.body || {}).code || '').trim().toUpperCase().slice(0, 64);
@@ -1064,7 +1104,7 @@ function createApp(pool) {
   }
   app.post('/api/qr/scan', h(async (req, res) => {
     /* 4桁コードの総当たり対策：読み取り試行は1分間に10回まで（送信制限とは別枠） */
-    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+    if (!(await rateOk(req.deviceId, 'scan_log', 10)) || !(await rateOkIp(req, 'scan', 120))) {
       return res.status(429).json({ error: '試しすぎだよ。少し待ってからもう一度試してね。' });
     }
     let payload = String((req.body || {}).payload || '').trim().slice(0, 300);
@@ -1141,7 +1181,7 @@ function createApp(pool) {
     return null;
   }
   app.post('/api/groups/create', h(async (req, res) => {
-    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+    if (!(await rateOk(req.deviceId, 'scan_log', 10)) || !(await rateOkIp(req, 'scan', 120))) {
       return res.status(429).json({ error: '作りすぎだよ。少し待ってからもう一度試してね。' });
     }
     const name = cleanText((req.body || {}).name);
@@ -1160,7 +1200,7 @@ function createApp(pool) {
   }));
   app.post('/api/groups/join', h(async (req, res) => {
     /* コードの総当たり対策：入室の試行は1分間に10回まで */
-    if (!(await rateOk(req.deviceId, 'scan_log', 10))) {
+    if (!(await rateOk(req.deviceId, 'scan_log', 10)) || !(await rateOkIp(req, 'scan', 120))) {
       return res.status(429).json({ error: '試しすぎだよ。少し待ってからもう一度試してね。' });
     }
     const code = String((req.body || {}).code || '').trim().toUpperCase().slice(0, 64);
@@ -1436,14 +1476,24 @@ function createApp(pool) {
   /* ---------- 管理者用（ADMIN_PASSWORD 設定時のみ） ---------- */
   const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
   const adminEnabled = () => ADMIN_PASSWORD.length > 0;
-  const adminCookieValue = () =>
-    crypto.createHmac('sha256', ADMIN_PASSWORD).update('winnie-admin-v1').digest('hex');
-  function isAdmin(req) {
-    if (!adminEnabled()) return false;
+  function adminToken(req) {
     const m = (req.header('cookie') || '').match(/(?:^|;\s*)winnie_admin=([0-9a-f]{64})/);
-    if (!m) return false;
-    const a = Buffer.from(m[1], 'hex'), b = Buffer.from(adminCookieValue(), 'hex');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+    return m ? m[1] : null;
+  }
+  async function isAdmin(req) {
+    if (!adminEnabled()) return false;
+    const token = adminToken(req);
+    if (!token) return false;
+    const row = await one(`SELECT token_hash, expires_at FROM ${T('admin_sessions')} WHERE token_hash = $1`, [sha256(token)]);
+    return !!(row && Number(row.expires_at) > now());
+  }
+  function adminOriginOk(req) {
+    const origin = req.header('origin');
+    if (origin) {
+      try { return new URL(origin).host === req.header('host'); } catch { return false; }
+    }
+    const site = req.header('sec-fetch-site');
+    return !site || site === 'same-origin' || site === 'none';
   }
   const ADMIN_CSS = 'body{font-family:sans-serif;background:#111;color:#eee;padding:16px;max-width:760px;margin:0 auto}' +
     'input,button{font-size:16px;padding:8px 12px;margin:4px 0}' +
@@ -1492,11 +1542,11 @@ function createApp(pool) {
     if (!adminEnabled()) return res.status(404).end();
     res.type('js').send(ADMIN_JS);
   });
-  app.get('/admin', (req, res) => {
+  app.get('/admin', h(async (req, res) => {
     if (!adminEnabled()) return res.status(404).end();
-    if (!isAdmin(req)) return res.type('html').send(adminLoginHtml(''));
+    if (!(await isAdmin(req))) return res.type('html').send(adminLoginHtml(''));
     return res.type('html').send(ADMIN_PAGE_HTML);
-  });
+  }));
   const ADMIN_MAX_FAILS = 5, ADMIN_LOCK_MS = 15 * 60 * 1000;
   async function adminLoginLocked(ip) {
     const row = await one(`SELECT * FROM ${T('admin_login_fails')} WHERE ip = $1`, [ip]);
@@ -1517,6 +1567,7 @@ function createApp(pool) {
   }
   app.post('/admin/login', express.urlencoded({ extended: false }), h(async (req, res) => {
     if (!adminEnabled()) return res.status(404).end();
+    if (!adminOriginOk(req)) return res.status(403).type('html').send(adminLoginHtml('この操作はできないよ。'));
     const ip = req.ip || '';
     if (await adminLoginLocked(ip)) {
       return res.status(429).type('html').send(adminLoginHtml('ログインの失敗が続いたから、しばらくログインできないよ。15分くらい待ってから試してね。'));
@@ -1528,17 +1579,23 @@ function createApp(pool) {
       return res.status(401).type('html').send(adminLoginHtml('パスワードがちがうよ。'));
     }
     await q(`DELETE FROM ${T('admin_login_fails')} WHERE ip = $1`, [ip]);
-    res.set('Set-Cookie', `winnie_admin=${adminCookieValue()}${adminCookieAttrs(req, 7 * 24 * 60 * 60)}`);
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    await q(`INSERT INTO ${T('admin_sessions')} (token_hash, expires_at) VALUES ($1,$2)`,
+      [sha256(sessionToken), now() + 7 * 24 * 60 * 60 * 1000]);
+    res.set('Set-Cookie', `winnie_admin=${sessionToken}${adminCookieAttrs(req, 7 * 24 * 60 * 60)}`);
     res.redirect('/admin');
   }));
-  app.post('/admin/logout', (req, res) => {
+  app.post('/admin/logout', h(async (req, res) => {
     if (!adminEnabled()) return res.status(404).end();
+    if (!adminOriginOk(req)) return res.status(403).end();
+    const token = adminToken(req);
+    if (token) await q(`DELETE FROM ${T('admin_sessions')} WHERE token_hash = $1`, [sha256(token)]);
     res.set('Set-Cookie', `winnie_admin=${adminCookieAttrs(req, 0)}`);
     res.redirect('/admin');
-  });
+  }));
   app.get('/admin/api/reports', h(async (req, res) => {
     if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えないよ。' });
-    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要だよ。' });
+    if (!(await isAdmin(req))) return res.status(401).json({ error: 'ログインが必要だよ。' });
     const counts = await q(
       `SELECT message_id, COUNT(*)::int AS c FROM ${T('reports')} GROUP BY message_id`);
     const countById = new Map(counts.map((r) => [r.message_id, r.c]));
@@ -1563,8 +1620,9 @@ function createApp(pool) {
     });
   }));
   app.post('/admin/api/restore', h(async (req, res) => {
+    if (!adminOriginOk(req)) return res.status(403).json({ error: 'この操作はできないよ。' });
     if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えないよ。' });
-    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要だよ。' });
+    if (!(await isAdmin(req))) return res.status(401).json({ error: 'ログインが必要だよ。' });
     const id = Number((req.body || {}).messageId);
     if (!(await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]))) {
       return res.status(404).json({ error: '投稿が見つからないよ。' });
@@ -1574,8 +1632,9 @@ function createApp(pool) {
     res.json({ ok: true });
   }));
   app.post('/admin/api/delete', h(async (req, res) => {
+    if (!adminOriginOk(req)) return res.status(403).json({ error: 'この操作はできないよ。' });
     if (!adminEnabled()) return res.status(404).json({ error: 'この機能は使えないよ。' });
-    if (!isAdmin(req)) return res.status(401).json({ error: 'ログインが必要だよ。' });
+    if (!(await isAdmin(req))) return res.status(401).json({ error: 'ログインが必要だよ。' });
     const id = Number((req.body || {}).messageId);
     if (!(await one(`SELECT * FROM ${T('messages')} WHERE id = $1`, [id || 0]))) {
       return res.status(404).json({ error: '投稿が見つからないよ。' });
@@ -1612,7 +1671,7 @@ async function main() {
   }
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: false },
+    ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: process.env.PGSSL !== 'insecure' },
     max: 10,
     keepAlive: true,
     idleTimeoutMillis: 60000,

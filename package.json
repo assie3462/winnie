@@ -1,6 +1,6 @@
 {
   "name": "winnie-render",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "description": "Winnie. v1.1.1 design + Postgres (Neon) backend for Render free hosting",
   "main": "server.js",

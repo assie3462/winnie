@@ -1,4 +1,4 @@
-# Winnie.（ウィニー）v1.1.1｜登録不要の匿名メッセージアプリ
+# Winnie.（ウィニー）v1.1.2｜登録不要の匿名メッセージアプリ
 
 Winnie.（ウィニー）は、やさしいひとことを届ける登録不要の匿名メッセージアプリです。QRコードや4桁コードで、1対1・グループでお話しできます。本家版を無料で公開するための構成です。
 
@@ -40,7 +40,7 @@ Winnie.（ウィニー）は、やさしいひとことを届ける登録不要�
 
 ```bash
 npm install
-npm test   # pg-mem（Postgres互換のメモリ内DB）で185項目を検証
+npm test   # pg-mem（Postgres互換のメモリ内DB）で186項目を検証
 DATABASE_URL=postgresql://... ADMIN_PASSWORD=... npm start
 ```
 
