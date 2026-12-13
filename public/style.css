@@ -123,6 +123,18 @@ main {
 }
 .mascot-tagline { font-size: 16px; font-weight: 700; color: var(--ink); margin: 12px 4px 2px; }
 .mascot-sub { font-size: 14px; color: var(--muted); margin: 2px 4px 0; }
+/* 指定の紹介文：スマホ版は4行、PC版は改行なしで同じ文を出す。 */
+.mobile-only { display: none; }
+.pc-only { display: block; }
+@media (max-width: 699px) {
+  .mobile-only { display: block; }
+  .pc-only { display: none; }
+  /* 指定の改行位置だけにする（各行の途中では折り返さない） */
+  .intro-lines, .intro-lines p { white-space: nowrap; }
+  .mascot-card .intro-lines .mascot-tagline { font-size: clamp(14px, 4.6vw, 16px); }
+  .mascot-card .intro-lines .mascot-sub { font-size: clamp(12px, 4vw, 14px); letter-spacing: -0.01em; }
+  .about-text .intro-lines { font-size: clamp(13px, 4.35vw, 17px); letter-spacing: -0.01em; }
+}
 
 /* ルームカード（左にまるいアイコンチップ）
  * PC版とスマホ版で同じ構成：ホームは常に2列（2026-12-13 ユーザー指示） */

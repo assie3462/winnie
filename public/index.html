@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="Winnie.">
 <link rel="preload" as="image" type="image/webp" media="(max-width: 768px)" href="splash-828.webp?v=29" fetchpriority="high">
 <link rel="preload" as="image" type="image/webp" media="(min-width: 769px)" href="splash.webp?v=29" fetchpriority="high">
-<link rel="stylesheet" href="style.css?v=20261213-tab37">
+<link rel="stylesheet" href="style.css?v=20261213-tab38">
 </head>
 <body>
 <!-- 起動・終了時の画像 -->
@@ -33,8 +33,14 @@
   <section id="view-home" class="view">
     <div class="card mascot-card">
       <picture><source type="image/webp" srcset="icons/icon-192.webp?v=29"><img class="mascot-img" src="icons/icon-192.png" width="124" height="124" decoding="async" alt="Winnie. のうさぎさんとくまさん"></picture>
-      <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
-      <p class="mascot-sub">登録はいりません。気持ちのままに、そっと置いていってください。</p>
+      <div class="mobile-only intro-lines">
+        <p class="mascot-tagline">やさしいひとことを届ける、<br>匿名メッセージアプリです。</p>
+        <p class="mascot-sub">登録はいりません。気持ちのままに、<br>そっ───と置いていってください。</p>
+      </div>
+      <div class="pc-only">
+        <p class="mascot-tagline">やさしいひとことを届ける、匿名メッセージアプリです。</p>
+        <p class="mascot-sub">登録はいりません。気持ちのままに、そっ───と置いていってください。</p>
+      </div>
     </div>
     <div class="card profile-card">
       <div class="profile-row">
@@ -246,6 +252,8 @@
     <div class="about-body">
       <img class="about-img" src="icons/icon-192.webp?v=29" alt="Winnie. のうさぎさんとくまさん" width="192" height="192" decoding="async">
       <div class="about-text">
+        <p class="mobile-only intro-lines">やさしいひとことを届ける、<br>匿名メッセージアプリです。<br>登録はいりません。気持ちのままに、<br>そっ───と置いていってください。</p>
+        <p class="pc-only">やさしいひとことを届ける、匿名メッセージアプリです。登録はいりません。気持ちのままに、そっ───と置いていってください。</p>
         <p>はじめまして。Winnie. を作った ［ assie ，Productions - Fukuoka ．］です。福岡で活動しています。</p>
         <p>Winnie. は、登録しなくても気軽に話せる匿名メッセージアプリです。名前を出さずに、そっと言葉を置いていける場所として作りました。</p>
         <p>ルームは6つあります。コードやQRコードで1対1で話せる「りんりん」「ろんろん」、グループの「れんれん」、前に話した人を優先して探す「るんるん」、SNSでログインした方だけの「らんらん」、匿名の掲示板「名無しさん」です。</p>
@@ -277,6 +285,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261213-tab37"></script>
+<script src="app.js?v=20261213-tab38"></script>
 </body>
 </html>
