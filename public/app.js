@@ -525,7 +525,7 @@ const ROOM_CARDS = [
   ['rinrin', 'りんりんルーム', '使い捨て 1 ON 1 ルームだよ。<br>４桁のコード か QRコードで<br>招待して、お話しできるよ。'],
   ['renren', 'れんれんルーム', '４桁のコード（合言葉）が合ったら<br>入れるグループチャットだよ。'],
   ['runrun', 'るんるんルーム', '前に話した人を優先して探す<br>1 ON 1 だよ。名前は固定だよ。'],
-  ['ranran', 'らんらんルーム', 'SNSで、ログイン認証した人だけが<br>入れるルームになっているよ。'],
+  ['ranran', 'らんらんルーム', ''],
   ['ronron', 'ろんろんルーム', '４桁のコードが合った人と<br>1 ON 1 で、お話しできるよ。'],
   ['board', '名無しさんルーム', '匿名の掲示板だよ。'],
 ];
@@ -540,7 +540,7 @@ function renderRoomCards() {
     d.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showView(view); }
     });
-    d.innerHTML = `<div class="room-name">${name}</div><div class="room-desc">${desc}</div>`;
+    d.innerHTML = `<div class="room-name">${name}</div>` + (desc ? `<div class="room-desc">${desc}</div>` : '');
     d.addEventListener('click', () => showView(view));
     wrap.appendChild(d);
   });
