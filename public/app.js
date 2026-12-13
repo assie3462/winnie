@@ -43,13 +43,17 @@ function hideSplash(el) {
   el.classList.add('fade-out');
   setTimeout(() => { el.classList.add('hidden'); el.classList.remove('fade-out'); }, 380);
 }
+setTimeout(() => hideSplash($('#splash')), 5000);
 window.addEventListener('load', () => {
-  setTimeout(() => hideSplash($('#splash')), 5000);
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js?v=8', { updateViaCache: 'none' })
-      .then((registration) => registration.update())
-      .catch(() => {});
-  }
+  const registerSw = () => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js?v=8', { updateViaCache: 'none' })
+        .then((registration) => registration.update())
+        .catch(() => {});
+    }
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(registerSw, { timeout: 3000 });
+  else setTimeout(registerSw, 1000);
 });
 
 /* ---------- 終了ボタン ---------- */
@@ -81,9 +85,13 @@ document.addEventListener('focusout', () => {
 /* ---------- タブ切り替え ---------- */
 const VIEWS = ['home', 'rinrin', 'renren', 'runrun', 'ranran', 'ronron', 'board'];
 document.querySelectorAll('#tabbar .tab').forEach((btn) => {
+  btn.addEventListener('pointerdown', () => btn.classList.add('pressed'), { passive: true });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+    btn.addEventListener(ev, () => btn.classList.remove('pressed'), { passive: true }));
   btn.addEventListener('click', () => showView(btn.dataset.view));
 });
 function showView(v) {
+  if (v === activeView && !$('#view-' + v).classList.contains('hidden')) return;
   activeView = v;
   VIEWS.forEach((x) => { $('#view-' + x).classList.toggle('hidden', x !== v); });
   document.querySelectorAll('#tabbar .tab').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
@@ -435,6 +443,10 @@ $('#warnCancel').addEventListener('click', () => {
 /* ---------- チャット共通 ---------- */
 function createChat(container, type, id, title) {
   const key = type + ':' + id;
+  // 同じ場所・同じ相手の古い確認（ポーリング）を止める。積み重なると全体が重くなる
+  Object.keys(chats).forEach((k) => {
+    if (k === key || chats[k].container === container) stopChat(k);
+  });
   container.innerHTML = '';
   const box = document.createElement('div');
   box.className = 'chat';
@@ -451,7 +463,10 @@ function createChat(container, type, id, title) {
   const messagesEl = box.querySelector('.messages');
 
   let lastSignature = '';
+  let refreshing = false;
   async function refresh() {
+    if (refreshing || document.hidden) return;
+    refreshing = true;
     try {
       const r = await api(`/api/messages?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
       const signature = JSON.stringify(r.messages);
@@ -466,22 +481,29 @@ function createChat(container, type, id, title) {
     } catch (e) {
       messagesEl.innerHTML = `<div class="small-note">${e.message}</div>`;
       stopChat(key);
-    }
+    } finally { refreshing = false; }
   }
   box.querySelector('form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const text = input.value.trim();
     if (!text) return;
     confirmSend(text, async () => {
+      input.value = '';
+      const temp = renderMessage({ mine: true, body: text, createdAt: new Date().toISOString(), label: '' }, refresh, type);
+      if (temp) { temp.classList.add('sending'); messagesEl.appendChild(temp); messagesEl.scrollTop = messagesEl.scrollHeight; }
       try {
         await post('/api/messages', { type, id, body: text });
-        input.value = '';
+        lastSignature = '';
         refresh();
-      } catch (e) { alert(e.message); }
+      } catch (e) {
+        if (temp) temp.remove();
+        input.value = text;
+        alert(e.message);
+      }
     });
   });
-  const poll = setInterval(refresh, 2000);
-  chats[key] = { poll };
+  const poll = setInterval(refresh, 1500);
+  chats[key] = { poll, container, refresh };
   refresh();
   return key;
 }
@@ -489,6 +511,9 @@ function stopChat(key) {
   if (chats[key]) { clearInterval(chats[key].poll); delete chats[key]; }
 }
 function stopAllChats() { Object.keys(chats).forEach(stopChat); }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) Object.values(chats).forEach((c) => c.refresh && c.refresh());
+});
 
 function renderMessage(m, refresh, type) {
   if (m.deleted || m.hidden) return null; // 消えた投稿の跡は残さない
