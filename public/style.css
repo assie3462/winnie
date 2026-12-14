@@ -220,6 +220,7 @@ select.input {
   font-weight: 700; box-shadow: none;
 }
 .btn.small { min-height: 44px; padding: 6px 14px; font-size: 15px; }
+#aboutBtn { white-space: nowrap; overflow-wrap: normal; }
 .btn.danger { background: rgba(255, 255, 255, 0.07); color: var(--ink); border: 2px solid var(--line); font-weight: 700; box-shadow: none; }
 .file-label { display: inline-flex; align-items: center; cursor: pointer; }
 
@@ -462,7 +463,7 @@ img, video { max-width: 100%; }
 }
 .about-inner { max-width: 680px; margin: 0 auto; padding: 18px 18px 40px; }
 .about-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.about-head h2 { margin: 4px 0; }
+.about-head h2 { margin: 4px 0; white-space: nowrap; }
 .about-body { display: flex; gap: 18px; align-items: flex-start; margin-top: 14px; }
 .about-img {
   width: 192px; height: 192px; max-width: 42vw; object-fit: cover; flex: none;
